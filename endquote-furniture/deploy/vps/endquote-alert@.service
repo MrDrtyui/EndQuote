@@ -1,0 +1,5 @@
+[Unit]
+Description=EndQuote notification for %i
+[Service]
+Type=oneshot
+ExecStart=/opt/endquote/current/alert %i

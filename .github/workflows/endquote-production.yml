@@ -1,0 +1,90 @@
+name: EndQuote production
+on:
+  pull_request:
+    paths: ['endquote-furniture/**', '.github/workflows/endquote-production.yml']
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['endquote-furniture/**', '.github/workflows/endquote-production.yml']
+permissions:
+  contents: read
+concurrency:
+  group: endquote-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - working-directory: endquote-furniture
+        run: |
+          npm ci
+          npm --prefix server ci
+          npm test
+          npm run build
+          npm --prefix server run generate
+          npm --prefix server run build
+          node --test server/tests/admin-security.test.mjs
+      - name: Exercise disposable database, storage, checkout and restore
+        working-directory: endquote-furniture/server
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          EQ_TEST_MINIO_IMAGE: dappros/minio:RELEASE.2025-09-07T16-13-09Z
+        run: |
+          docker pull postgres:17
+          docker pull "$EQ_TEST_MINIO_IMAGE"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec docker compose "$@"\n' > "$RUNNER_TEMP/bin/docker-compose"
+          chmod +x "$RUNNER_TEMP/bin/docker-compose"
+          export PATH="$RUNNER_TEMP/bin:/usr/lib/postgresql/17/bin:$PATH"
+          pg_dump --version | grep ' 17\.'
+          npm run test:disposable
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions: {contents: read, packages: write}
+    env:
+      PLATFORM: ${{ vars.VPS_PLATFORM }}
+      HOST: ${{ vars.VPS_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish release
+        working-directory: endquote-furniture
+        run: |
+          case "$PLATFORM" in linux/amd64|linux/arm64) ;; *) exit 2;; esac
+          for target in runtime server; do
+            repo="ghcr.io/${GITHUB_REPOSITORY,,}-$target"
+            docker buildx build --platform "$PLATFORM" --target "$target" --push \
+              -t "$repo:$GITHUB_SHA" --metadata-file "$RUNNER_TEMP/$target.json" .
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/$target.json")
+            key=APP_IMAGE
+            if [[ $target == server ]]; then key=MIGRATOR_IMAGE; fi
+            echo "$key=$repo:$GITHUB_SHA@$digest" >> deploy/vps/release.env
+          done
+          cp server/init-db.sh deploy/vps/
+      - name: Install release and check private readiness
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          case "$PLATFORM" in linux/amd64) arch=x86_64;; linux/arm64) arch=aarch64;; esac
+          test "$(ssh "${ssh_opts[@]}" "deploy@$HOST" uname -m)" = "$arch"
+          dest="/opt/endquote/releases/$GITHUB_SHA"
+          tar -C endquote-furniture/deploy/vps -cf - . | ssh "${ssh_opts[@]}" "deploy@$HOST" \
+            "set -eu; mkdir -p '$dest'; cd '$dest'; tar -xf -; ./release"

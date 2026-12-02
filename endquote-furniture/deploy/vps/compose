@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+exec docker compose --project-name endquote-production --env-file /etc/endquote/production.env --env-file release.env -f compose.yaml "$@"

@@ -1,0 +1,111 @@
+name: endquote-production
+x-default: &default
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 8m, max-file: "3"}
+  stop_grace_period: 45s
+services:
+  postgres:
+    <<: *default
+    image: postgres:17-bookworm
+    mem_limit: 384m
+    command: [postgres, -c, shared_buffers=64MB, -c, work_mem=2MB, -c, maintenance_work_mem=32MB, -c, max_connections=40]
+    environment:
+      POSTGRES_DB: endquote
+      POSTGRES_USER: migrator
+      POSTGRES_PASSWORD: ${MIGRATION_PASSWORD:?}
+      RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?}
+    volumes: [database:/var/lib/postgresql/data, "./init-db.sh:/docker-entrypoint-initdb.d/10-runtime.sh:ro"]
+    networks: [data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, migrator, -d, endquote]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+  storage:
+    <<: *default
+    image: ${MINIO_IMAGE:?}
+    mem_limit: 384m
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ADMIN:?}
+      MINIO_ROOT_PASSWORD: ${STORAGE_PASSWORD:?}
+    volumes: [objects:/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9000/minio/health/ready]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+  bucket:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    restart: "no"
+    networks: [data]
+    depends_on:
+      storage: {condition: service_healthy}
+    environment:
+      STORAGE_ADMIN: ${STORAGE_ADMIN:?}
+      STORAGE_PASSWORD: ${STORAGE_PASSWORD:?}
+      S3_BUCKET: ${S3_BUCKET:?}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    volumes: ["./bucket.sh:/init.sh:ro"]
+    entrypoint: [/bin/sh, /init.sh]
+  migrate:
+    image: ${MIGRATOR_IMAGE:?}
+    networks: [data]
+    restart: "no"
+    mem_limit: 512m
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://migrator:${MIGRATION_PASSWORD:?}@postgres/endquote
+    depends_on:
+      postgres: {condition: service_healthy}
+    command: [sh, -ec, "./node_modules/.bin/prisma migrate deploy && node dist/src/grants.js"]
+  app:
+    <<: *default
+    image: ${APP_IMAGE:?}
+    mem_limit: 512m
+    init: true
+    networks: [data, edge]
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-https://endfieldhq.com}
+      TRUSTED_PROXY_IP: 172.30.71.2
+      SESSION_SECRET: ${SESSION_SECRET:?}
+      ADMIN_TOTP_KEY: ${ADMIN_TOTP_KEY:?}
+      DATABASE_URL: postgresql://runtime:${RUNTIME_PASSWORD:?}@postgres/endquote
+      S3_ENDPOINT: http://storage:9000
+      S3_BUCKET: ${S3_BUCKET:?}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?}
+      RESEND_API_KEY: ${RESEND_API_KEY:?}
+      MAIL_FROM: ${MAIL_FROM:?}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      bucket: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+  tunnel:
+    <<: *default
+    profiles: [public]
+    image: ${CLOUDFLARED_IMAGE:?}
+    command: tunnel --no-autoupdate run --token-file /run/secrets/tunnel
+    mem_limit: 128m
+    volumes: ["/etc/endquote/tunnel-token:/run/secrets/tunnel:ro"]
+    depends_on:
+      app: {condition: service_healthy}
+    networks:
+      edge: {ipv4_address: 172.30.71.2}
+networks:
+  data: {internal: true}
+  edge:
+    ipam:
+      config: [{subnet: 172.30.71.0/24}]
+volumes:
+  database: {}
+  objects: {}

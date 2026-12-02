@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+source /etc/endquote/backup.env
+[[ ${BACKUP_COUNTRY:-} == KZ && $RESTIC_REPOSITORY == s3:https://* ]]
+cd /opt/endquote/current
+exec 9>/opt/endquote/operations.lock
+flock -w 600 9
+base=/var/lib/endquote-backup
+install -d -m 700 "$base"
+stage=$(mktemp -d "$base/stage.XXXXXX")
+resume=0
+finish() {
+  if ((resume)); then ./compose start storage app || return 1; fi
+  rm -rf -- "$stage"
+}
+trap finish EXIT
+restic cat config >/dev/null
+./compose exec -T app node -e "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(!r.ok))"
+objects=$(docker volume inspect endquote-production_objects --format '{{.Mountpoint}}')
+[[ $(docker volume inspect endquote-production_objects --format '{{index .Labels "com.docker.compose.project"}}') == endquote-production ]]
+mkdir "$stage/objects" "$stage/config" "$stage/release"
+# Seed the copy online. A stopped second pass captures an exact single-drive MinIO store.
+rsync -a "$objects/" "$stage/objects/" || [[ $? == 24 ]]
+resume=1
+./compose stop app storage
+./compose exec -T postgres pg_dump -Fc -U migrator endquote > "$stage/database.dump"
+rsync -a --checksum --delete "$objects/" "$stage/objects/"
+cp /etc/endquote/production.env "$stage/config/"
+if [[ -f /etc/endquote/tunnel-token ]]; then cp /etc/endquote/tunnel-token "$stage/config/"; fi
+cp -aL /opt/endquote/current/. "$stage/release/"
+./compose start storage app
+resume=0
+./compose exec -T postgres pg_restore --list < "$stage/database.dump" >/dev/null
+(cd "$stage"; restic backup --host endquote-kz --tag production .)
+restic forget --host endquote-kz --tag production --group-by host,tags --keep-hourly 24 --keep-daily 30 --prune
+restic check --read-data-subset=1%
+touch "$base/last-success"

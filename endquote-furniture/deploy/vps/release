@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+[[ "$PWD" =~ ^/opt/endquote/releases/[0-9a-f]{40}$ ]]
+exec 9>/opt/endquote/operations.lock
+flock -w 600 9
+old=$(readlink -f /opt/endquote/current || true)
+state=/opt/endquote/volume-installation
+if [[ ! -f "$state" ]]; then
+  for name in database objects; do
+    if docker volume inspect "endquote-production_$name" >/dev/null 2>&1; then
+      echo "Unidentified production volume exists; inspect its provenance." >&2
+      exit 1
+    fi
+  done
+  docker info >/dev/null
+  date -u > "$state"
+fi
+./compose pull app migrate postgres bucket storage
+./compose up -d --wait postgres storage
+./compose run --rm --no-deps bucket
+./compose run --rm --no-deps migrate
+./compose up -d --no-deps --wait --wait-timeout 150 app
+if [[ -x "$old/compose" && "$old" != "$PWD" ]]; then
+  ln -sfnT "$old" /opt/endquote/previous
+fi
+ln -sfnT "$PWD" /opt/endquote/current
