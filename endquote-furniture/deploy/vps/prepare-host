@@ -1,0 +1,55 @@
+#!/bin/bash
+# Run as root with an independently provisioned deployment public key as argument.
+set -euo pipefail
+source /etc/os-release
+[[ $EUID == 0 && $ID == ubuntu && $VERSION_ID == 24.04 ]]
+ssh-keygen -lf "${1:?deployment public key file required}" >/dev/null
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get -y upgrade
+apt-get install -y docker.io docker-compose-v2 ufw fail2ban restic rsync curl
+id deploy >/dev/null 2>&1 || adduser --disabled-password --gecos '' deploy
+usermod -aG docker deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+auth=/home/deploy/.ssh/authorized_keys
+touch "$auth"
+key=$(cat "$1")
+grep -qxF "$key" "$auth" || echo "$key" >> "$auth"
+chown deploy:deploy "$auth"
+chmod 600 "$auth"
+install -d -m 750 -o deploy -g deploy /opt/endquote /opt/endquote/releases /etc/endquote
+if ! swapon --show=NAME --noheadings | grep -Fxq /swapfile; then
+  if [[ ! -e /swapfile ]]; then
+    (umask 077; fallocate -l 2G /swapfile)
+    chmod 600 /swapfile
+    mkswap /swapfile
+  fi
+  [[ $(stat -c %s /swapfile) == 2147483648 ]]
+  swapon /swapfile
+fi
+grep -Eq '^/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+ufw allow 22/tcp
+ufw default deny incoming
+ufw default allow outgoing
+ufw --force enable
+install -d /etc/docker
+python3 - <<'PYTHON'
+import json
+import os
+from pathlib import Path
+path = Path("/etc/docker/daemon.json")
+config = json.loads(path.read_text()) if path.exists() else {}
+if config.get("log-driver", "json-file") != "json-file":
+    raise SystemExit("Review existing Docker logging driver before changing host defaults")
+config["log-driver"] = "json-file"
+config.setdefault("log-opts", {}).update({"max-size": "8m", "max-file": "3"})
+tmp = path.with_suffix(".endquote-new")
+with tmp.open("x") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
+PYTHON
+dockerd --validate --config-file=/etc/docker/daemon.json
+systemctl enable --now docker fail2ban
+systemctl reload docker
+# Requires a separate successful deployment-user login before enabling hardening.

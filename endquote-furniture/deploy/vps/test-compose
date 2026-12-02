@@ -1,0 +1,30 @@
+#!/bin/bash
+# Hosted CI only. Runner VM is discarded after the job.
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+cd "$(dirname "$0")/../.."
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+cp deploy/vps/{compose.yaml,bucket.sh} server/init-db.sh "$scratch/"
+docker build --target runtime -t eq-ci-runtime .
+docker build --target server -t eq-ci-migrator .
+export APP_IMAGE=eq-ci-runtime MIGRATOR_IMAGE=eq-ci-migrator
+export MIGRATION_PASSWORD=ci-migrator-password RUNTIME_PASSWORD=ci-runtime-password
+export STORAGE_PASSWORD=ci-storage-password S3_SECRET_KEY=ci-private-bucket-password
+export GOOGLE_CLIENT_ID=dummy GOOGLE_CLIENT_SECRET=dummy RESEND_API_KEY=dummy MAIL_FROM=test@example.invalid
+export SESSION_SECRET=$(openssl rand -hex 32)
+export ADMIN_TOTP_KEY=$(openssl rand -hex 32)
+project="eqci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+compose=(docker compose -p "$project" --env-file .env.production.example -f "$scratch/compose.yaml")
+"${compose[@]}" up -d --wait --wait-timeout 180 app
+"${compose[@]}" exec -T postgres psql -U migrator -d endquote -v ON_ERROR_STOP=1 <<'SQL'
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM "Owner") OR EXISTS(SELECT 1 FROM "Business")
+ OR EXISTS(SELECT 1 FROM "CleaningOrder") OR EXISTS(SELECT 1 FROM "PlatformAdmin")
+ THEN RAISE EXCEPTION 'Expected a fresh database'; END IF;
+END $$;
+SQL
+"${compose[@]}" run --rm --no-deps bucket
+"${compose[@]}" restart postgres storage app
+"${compose[@]}" up --no-deps -d --wait app
+"${compose[@]}" exec -T app node -e "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(!r.ok))"

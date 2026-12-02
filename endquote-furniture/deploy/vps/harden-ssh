@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+[[ $EUID == 0 && -f /home/deploy/.ssh/verified-key-login ]]
+file=/etc/ssh/sshd_config.d/00-endquote.conf
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > "$file"
+sshd -t
+effective=$(sshd -T)
+for setting in 'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no'; do
+  grep -Fxq "$setting" <<< "$effective"
+done
+systemctl reload ssh

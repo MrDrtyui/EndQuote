@@ -35,7 +35,7 @@ try{
   }
   assert.deepEqual(writes,[])
   assert.equal((await embed.goto(origin+'/unknown-'+run+'?embed=marketing')).status(),404)
-  await expect(embed.getByRole('heading',{name:'Страница не найдена'})).toBeVisible();await isolated.close()
+  await expect(embed.getByRole('heading',{name:'Витрина не найдена'})).toBeVisible();await isolated.close()
   for(const [i,price] of [12340,56780].entries()){
     const slug=`test-${run}-${i}`,owner=await browser.newContext(),p=await owner.newPage()
     owners.push(owner)
