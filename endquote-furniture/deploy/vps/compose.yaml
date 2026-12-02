@@ -39,12 +39,13 @@ services:
       timeout: 4s
       retries: 10
   bucket:
-    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    image: bitnamilegacy/minio-client:2025.5.21
     restart: "no"
     networks: [data]
     depends_on:
       storage: {condition: service_healthy}
     environment:
+      HOME: /tmp
       STORAGE_ADMIN: ${STORAGE_ADMIN:?}
       STORAGE_PASSWORD: ${STORAGE_PASSWORD:?}
       S3_BUCKET: ${S3_BUCKET:?}
