@@ -15,7 +15,7 @@ docker compose -f compose.yaml -f compose.prod.yaml config --format json |
   ssh deploy@VPS 'set -eu; umask 077; tmp=$(mktemp /etc/endquote/config.XXXXXX); trap "rm -f \"$tmp\"" EXIT; cat > "$tmp"; test "$(wc -l < "$tmp")" -eq 15; ln "$tmp" /etc/endquote/production.env'
 ```
 
-4. Set the GitHub environment `production` variables `VPS_HOST` and `VPS_PLATFORM` (linux/amd64 or linux/arm64 according to uname). Add `DEPLOY_SSH_KEY` and `VPS_KNOWN_HOSTS` as secrets. Permit Actions to publish packages. For private packages authenticate the deploy user's Docker CLI to GHCR with a read-packages credential. Use the verified host key from step 1.
+4. Set the GitHub environment `production` variables `VPS_HOST` and `VPS_PLATFORM` (linux/amd64 or linux/arm64 according to uname). Add `DEPLOY_SSH_KEY` and `VPS_KNOWN_HOSTS` as secrets. Permit Actions to publish packages. The release job pulls private images with a temporary read-only registry login scoped to that job. Use the verified host key from step 1.
 5. Run the EndQuote production workflow from main. It checks the project with Node 24, runs the disposable PostgreSQL/MinIO test suite and builds SHA-tagged runtime and migration images on GitHub. Release manifests use the published digest as well. The server keeps the last successful release and shares the same database and object volumes across releases. Inspect `/opt/endquote/current/compose ps -a` and `docker stats --no-stream`.
 6. From the release directory, check migration status and row counts, then bootstrap interactively. Store the new password and enroll MFA using the platform administrator UI.
 

@@ -50,7 +50,7 @@ jobs:
       - name: Check the production images and Compose initialization on a fresh runner
         if: success() || failure()
         run: endquote-furniture/deploy/vps/test-compose
-  release:
+  publish:
     if: github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-24.04
@@ -81,9 +81,27 @@ jobs:
             if [[ $target == server ]]; then key=MIGRATOR_IMAGE; fi
             echo "$key=$repo:$GITHUB_SHA@$digest" >> deploy/vps/release.env
           done
-          cp server/init-db.sh deploy/vps/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: endquote-furniture/deploy/vps/release.env
+  release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions: {contents: read, packages: read}
+    env:
+      PLATFORM: ${{ vars.VPS_PLATFORM }}
+      HOST: ${{ vars.VPS_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: endquote-furniture/deploy/vps
       - name: Install release and check private readiness
         env:
+          REGISTRY_TOKEN: ${{ github.token }}
           DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           HOST_KEY: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
@@ -94,6 +112,9 @@ jobs:
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           case "$PLATFORM" in linux/amd64) arch=x86_64;; linux/arm64) arch=aarch64;; esac
           test "$(ssh "${ssh_opts[@]}" "deploy@$HOST" uname -m)" = "$arch"
+          cp endquote-furniture/server/init-db.sh endquote-furniture/deploy/vps/
           dest="/opt/endquote/releases/$GITHUB_SHA"
           tar -C endquote-furniture/deploy/vps -cf - . | ssh "${ssh_opts[@]}" "deploy@$HOST" \
-            "set -eu; mkdir -p '$dest'; cd '$dest'; tar -xf -; ./release"
+            "set -eu; mkdir -p '$dest'; cd '$dest'; tar -xf -"
+          printf '%s' "$REGISTRY_TOKEN" | ssh "${ssh_opts[@]}" "deploy@$HOST" \
+            "set -eu; export DOCKER_CONFIG=\$(mktemp -d); trap 'rm -rf -- \"\$DOCKER_CONFIG\"' EXIT; docker login ghcr.io --username '$GITHUB_ACTOR' --password-stdin; cd '$dest'; ./release"
