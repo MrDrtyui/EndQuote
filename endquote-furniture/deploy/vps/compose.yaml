@@ -68,7 +68,9 @@ services:
     image: ${APP_IMAGE:?}
     mem_limit: 512m
     init: true
-    networks: [data, edge]
+    networks:
+      data: {}
+      edge: {ipv4_address: 172.30.71.3}
     environment:
       APP_ORIGIN: ${APP_ORIGIN:-https://endfieldhq.com}
       TRUSTED_PROXY_IP: 172.30.71.2
