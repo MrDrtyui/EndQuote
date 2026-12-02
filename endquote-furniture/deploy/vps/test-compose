@@ -16,7 +16,20 @@ export SESSION_SECRET=$(openssl rand -hex 32)
 export ADMIN_TOTP_KEY=$(openssl rand -hex 32)
 project="eqci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 compose=(docker compose -p "$project" --env-file .env.production.example -f "$scratch/compose.yaml")
-"${compose[@]}" up -d --wait --wait-timeout 180 app
+diagnose() {
+  "${compose[@]}" ps -a || true
+  "${compose[@]}" logs --no-color --tail 100 app || true
+  local id
+  id=$("${compose[@]}" ps -aq app) || return 0
+  if [[ -n "$id" ]]; then
+    docker inspect --format '{{json .State}}' "$id" || true
+    "${compose[@]}" exec -T app node -e "require('node:http').get({hostname:'127.0.0.1',port:3000,path:'/readyz',headers:{Host:new URL(process.env.APP_ORIGIN).host},timeout:4000},r=>{console.log('HTTP '+r.statusCode);r.pipe(process.stdout)}).on('timeout',function(){this.destroy(new Error('Readiness timeout'))}).on('error',e=>{console.error(e.message);process.exitCode=1})" || true
+  fi
+}
+if ! "${compose[@]}" up -d --wait --wait-timeout 180 app; then
+  diagnose
+  exit 1
+fi
 "${compose[@]}" exec -T postgres psql -U migrator -d endquote -v ON_ERROR_STOP=1 <<'SQL'
 DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM "Owner") OR EXISTS(SELECT 1 FROM "Business")
@@ -26,5 +39,8 @@ END $$;
 SQL
 "${compose[@]}" run --rm --no-deps bucket
 "${compose[@]}" restart postgres storage app
-"${compose[@]}" up --no-deps -d --wait app
-"${compose[@]}" exec -T app node -e "fetch('http://127.0.0.1:3000/readyz',{headers:{Host:new URL(process.env.APP_ORIGIN).host}}).then(r=>process.exit(!r.ok))"
+if ! "${compose[@]}" up --no-deps -d --wait app; then
+  diagnose
+  exit 1
+fi
+"${compose[@]}" exec -T app node -e "require('node:http').get({hostname:'127.0.0.1',port:3000,path:'/readyz',headers:{Host:new URL(process.env.APP_ORIGIN).host},timeout:4000},r=>{console.log('HTTP '+r.statusCode);r.resume();process.exitCode=r.statusCode===200?0:1}).on('timeout',function(){this.destroy(new Error('Readiness timeout'))}).on('error',e=>{console.error(e.message);process.exitCode=1})"
