@@ -34,7 +34,7 @@ try{
   const listener=createServer().listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;await new Promise(r=>listener.close(r))
   const endpoint='http://'+s3addr,bucket=project+'-private',origin='http://127.0.0.1:'+port
   const env={...process.env,NODE_ENV:'test',BIND_HOST:'127.0.0.1',APP_ORIGIN:origin,PORT:String(port),DATABASE_URL:`postgresql://runtime:${runtimePassword}@${addr}/${dbname}`,MIGRATION_DATABASE_URL:`postgresql://postgres:${sqlPassword}@${addr}/${dbname}`,
-    SESSION_SECRET:hex(32),S3_ENDPOINT:endpoint,S3_BUCKET:bucket,S3_ACCESS_KEY:key,S3_SECRET_KEY:secret,S3_REGION:'us-east-1',TEST_DB_ADDR:addr,TEST_DB_NAME:dbname,TEST_PROJECT:project,TMPDIR:dir}
+    SESSION_SECRET:hex(32),ADMIN_TOTP_KEY:hex(32),S3_ENDPOINT:endpoint,S3_BUCKET:bucket,S3_ACCESS_KEY:key,S3_SECRET_KEY:secret,S3_REGION:'us-east-1',TEST_DB_ADDR:addr,TEST_DB_NAME:dbname,TEST_PROJECT:project,TMPDIR:dir}
   const db=new pg.Client({connectionString:env.MIGRATION_DATABASE_URL});await db.connect()
   try{await db.query(`CREATE ROLE runtime LOGIN PASSWORD '${runtimePassword}'`)}finally{await db.end()}
   const s3=new S3Client({region:'us-east-1',endpoint,forcePathStyle:true,credentials:{accessKeyId:key,secretAccessKey:secret}})

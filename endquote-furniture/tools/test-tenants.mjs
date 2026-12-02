@@ -1,3 +1,4 @@
+import {totpAt} from '../server/dist/src/admin-security.js'
 import {chromium,expect} from '@playwright/test'
 import {randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -172,13 +173,22 @@ try{
   await fixture.query('INSERT INTO "PlatformAdmin"(id,email,"passwordHash") VALUES(gen_random_uuid(),$1,$2)',[email,await serverRequire('argon2').hash(password)])
   const admin=await browser.newContext(),page=await admin.newPage()
   await page.goto(origin+'/admin');await page.getByLabel('Почта').fill(email);await page.getByLabel('Пароль').fill(password)
-  await page.getByRole('button',{name:'Войти'}).click()
-  const form=page.locator('form').filter({has:page.getByRole('heading',{name:orders[0].slug,exact:true})})
+  await page.getByRole('button',{name:'Продолжить'}).click()
+  await page.getByRole('button',{name:'Создать ключ для MFA'}).click()
+  const secret=await page.locator('.ea-secret code').innerText()
+  await page.getByLabel('6-значный код').fill(totpAt(secret,Math.floor(Date.now()/30000)))
+  await page.getByRole('button',{name:'Активировать защиту'}).click()
+  await page.getByRole('button',{name:'Компании',exact:true}).click()
+  await page.getByRole('button',{name:'Управлять '+orders[0].slug,exact:true}).click()
+  const detail=page.getByRole('dialog',{name:'Компания '+orders[0].slug,exact:true})
   async function access(state){
-    await form.getByLabel('Доступ').selectOption(state);await form.getByLabel('Причина').fill('Disposable verification')
+    await detail.getByLabel('Статус').selectOption(state)
+    await detail.getByLabel('Причина изменения').fill('Disposable verification')
+    await detail.getByRole('button',{name:'Применить изменение'}).click()
     const result=page.waitForResponse(r=>r.url().endsWith('/access')&&r.request().method()==='PATCH')
-    await form.getByRole('button',{name:'Изменить доступ'}).click();assert.equal((await result).status(),200)
-    await expect(form.getByText(new RegExp(' · '+state+' · '))).toBeVisible()
+    await page.getByRole('dialog',{name:'Изменить доступ?'}).getByRole('button',{name:'Подтвердить'}).click()
+    assert.equal((await result).status(),200)
+    await expect(detail.locator('.ea-status')).toHaveText(state==='expired'?'Истекла':'Активна')
   }
   await access('expired')
   assert.equal((await customers[0].request.get(origin+'/api/public/'+orders[0].slug)).status(),410)
