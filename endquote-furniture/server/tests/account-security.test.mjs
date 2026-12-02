@@ -55,8 +55,7 @@ test('verification, recovery, onboarding and explicit OIDC account linking',asyn
   assert.equal((await db.mailToken.findUnique({where:{hash:digest(original)}})).email,email)
   assert.equal((await post('auth/login',{email,password})).statusCode,200)
   const business={name:'Тест',slug:'test-'+randomUUID().slice(0,8),city:'Павлодар',phone:'+77000000001'}
-  await ok('POST','owner/business',business,201)
-  assert.equal((await call('PATCH','owner/profile',{published:true})).statusCode,403)
+  assert.equal((await post('owner/business',business)).statusCode,403)
   await ok('POST','owner/verify',{})
   assert.equal((await post('auth/confirm',{token:original})).statusCode,400)
   const second=letters.at(-1).token
@@ -69,6 +68,7 @@ test('verification, recovery, onboarding and explicit OIDC account linking',asyn
   await ok('POST','auth/confirm',{token})
   assert.equal((await post('auth/confirm',{token})).statusCode,400)
   await ok('POST','auth/login',{email,password})
+  await ok('POST','owner/business',business,201)
   await ok('PATCH','owner/profile',{published:true})
   const storefront='public/'+business.slug
   const grant=await ok('GET',storefront)

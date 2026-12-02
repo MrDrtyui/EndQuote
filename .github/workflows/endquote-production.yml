@@ -48,6 +48,7 @@ jobs:
           export PATH="$RUNNER_TEMP/bin:$PATH"
           npm run test:disposable
       - name: Check the production images and Compose initialization on a fresh runner
+        if: success() || failure()
         run: endquote-furniture/deploy/vps/test-compose
   release:
     if: github.ref == 'refs/heads/main'
