@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+unit=${1:?}
+logger -p daemon.err -t endquote "$unit failed; check journalctl -u $unit"
+[[ -r /etc/endquote/telegram.env ]] || exit 0
+source /etc/endquote/telegram.env
+# Keep the bot token out of process arguments.
+curl -fsS --max-time 15 --config - --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" --data-urlencode "text=EndQuote KZ: $unit failed. Check the service journal." >/dev/null <<CFG
+url = "https://api.telegram.org/bot$TELEGRAM_TOKEN/sendMessage"
+CFG

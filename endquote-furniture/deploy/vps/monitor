@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/endquote/current
+dir=/var/lib/endquote-monitor
+install -d -m 700 "$dir"
+issues=()
+for service in app postgres storage tunnel; do
+  id=$(./compose --profile public ps -q "$service")
+  if [[ -z "$id" ]]; then issues+=("$service missing"); continue; fi
+  state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
+  [[ $state == healthy || $state == running ]] || issues+=("$service $state")
+  count=$(docker inspect -f '{{.RestartCount}}' "$id")
+  prior=$(cat "$dir/$service" 2>/dev/null || true)
+  if [[ "$prior" == "$id "* && $((count - ${prior#* })) -ge 2 ]]; then issues+=("$service repeated restarts"); fi
+  echo "$id $count" > "$dir/$service"
+done
+curl -fsS --max-time 10 https://endfieldhq.com/readyz | grep -q '"ok":true' || issues+=("public readiness failed")
+./compose exec -T postgres pg_isready -q -U migrator -d endquote || issues+=("PostgreSQL unavailable")
+read -r ram swap < <(awk '/MemTotal:/{t=$2}/MemAvailable:/{a=$2}/SwapTotal:/{s=$2}/SwapFree:/{f=$2}END{print int(100*(t-a)/t),s?int(100*(s-f)/s):0}' /proc/meminfo)
+disk=$(df --output=pcent /var/lib/docker | tail -1 | tr -dc '0-9')
+cpu=$(vmstat 1 2 | tail -1 | awk '{print 100-$15}')
+(( ram < 85 && swap < 70 && disk < 85 && cpu < 95 )) || issues+=("CPU $cpu% RAM $ram% swap $swap% disk $disk%")
+stamp=$(stat -c %Y /var/lib/endquote-backup/last-success 2>/dev/null || echo 0)
+(( $(date +%s)-stamp < 7200 )) || issues+=("hourly backup overdue")
+if (( ${#issues[@]} )); then echo "${issues[*]}"; exit 1; fi

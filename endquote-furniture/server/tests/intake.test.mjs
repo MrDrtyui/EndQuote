@@ -4,6 +4,7 @@ import {randomUUID,randomBytes} from 'node:crypto'
 import argon2 from 'argon2'
 import sharp from 'sharp'
 import {makeApp} from '../dist/src/app.js'
+import {totpAt} from '../dist/src/admin-security.js'
 import {starter} from '../dist/src/catalog.js'
 import {media} from '../dist/src/storage.js'
 import {orderNotifications} from '../dist/src/notifications.js'
@@ -18,7 +19,7 @@ test('transaction ordering, expiry, access audit, attempt and private storage li
   assert.equal(u.hostname,'127.0.0.1');assert.equal(u.host,e.TEST_DB_ADDR);assert.match(e.TEST_DB_NAME,/^eq_test_[a-f0-9]{12}$/);assert.equal(u.pathname,'/'+e.TEST_DB_NAME)
   assert.equal(new URL(e.S3_ENDPOINT).hostname,'127.0.0.1');assert.match(e.TEST_PROJECT,/^eq[a-f0-9]{12}$/);assert.equal(e.S3_BUCKET,e.TEST_PROJECT+'-private')
   const origin='http://127.0.0.1:3100',clock={now:()=>new Date()},secret=randomBytes(32).toString('hex')
-  const {app,db}=await makeApp({APP_ORIGIN:origin,DATABASE_URL:u.href,SESSION_SECRET:secret,PORT:3100},clock)
+  const {app,db}=await makeApp({APP_ORIGIN:origin,DATABASE_URL:u.href,SESSION_SECRET:secret,ADMIN_TOTP_KEY:randomBytes(32).toString('hex'),PORT:3100},clock)
   const dsn=new URL(e.MIGRATION_DATABASE_URL);assert.equal(dsn.host,u.host);assert.equal(dsn.pathname,u.pathname)
   const fixture=new pg.Client({connectionString:dsn.href});await fixture.connect();t.after(()=>fixture.end())
   t.after(()=>app.close())
@@ -177,6 +178,10 @@ test('transaction ordering, expiry, access audit, attempt and private storage li
   await fixture.query('INSERT INTO "PlatformAdmin"(id,email,"passwordHash") VALUES ($1,$2,$3)',[randomUUID(),adminEmail,await argon2.hash(secret)])
   assert.equal((await owner('GET','/api/admin/businesses')).statusCode,401)
   await admin('GET','/api/admin/session');assert.equal((await admin('POST','/api/admin/login',{email:adminEmail,password:secret})).statusCode,200)
+  const setup=await admin('POST','/api/admin/mfa/setup',{})
+  assert.equal(setup.statusCode,200,setup.body)
+  const activation=await admin('POST','/api/admin/mfa/activate',{code:totpAt(setup.json().secret,Math.floor(Date.now()/30000))})
+  assert.equal(activation.statusCode,200,activation.body)
   const access=(state,expectedVersion)=>admin('PATCH','/api/admin/businesses/'+b.id+'/access',{expectedVersion,state,endsAt:null,reason:'Disposable trial check'})
   const updates=await Promise.all([access('expired',1),access('expired',1)])
   assert.deepEqual(updates.map(r=>r.statusCode).sort(),[200,409])
