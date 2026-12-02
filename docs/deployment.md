@@ -47,7 +47,7 @@ From a separate network test TCP 22, 3000, 5432, 9000 and 9001. Expect only SSH 
 Inspect pending Prisma SQL for destructive changes and runtime compatibility. Before schema-changing deployments, require a recent independently restored backup. Prefer additive migrations followed by a separate cleanup release. Check current and previous release paths with readlink. To roll back compatible application code, run the following on the host as deploy. This changes only the app and retains the schema.
 
 ```bash
-cd /opt/endquote/previous
+cd -P /opt/endquote/previous
 flock /opt/endquote/operations.lock bash -ec './compose up -d --no-deps --wait app && ln -sfnT "$PWD" /opt/endquote/current'
 ```
 

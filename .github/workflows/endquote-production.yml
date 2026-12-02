@@ -38,9 +38,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\nexec docker compose "$@"\n' > "$RUNNER_TEMP/bin/docker-compose"
           chmod +x "$RUNNER_TEMP/bin/docker-compose"
-          export PATH="$RUNNER_TEMP/bin:/usr/lib/postgresql/17/bin:$PATH"
-          pg_dump --version | grep ' 17\.'
+          for cmd in pg_dump pg_restore; do
+            cat > "$RUNNER_TEMP/bin/$cmd" <<'SCRIPT'
+          #!/bin/sh
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp postgres:17 "$(basename "$0")" "$@"
+          SCRIPT
+            chmod +x "$RUNNER_TEMP/bin/$cmd"
+          done
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           npm run test:disposable
+      - name: Check the production images and Compose initialization on a fresh runner
+        run: endquote-furniture/deploy/vps/test-compose
   release:
     if: github.ref == 'refs/heads/main'
     needs: check
