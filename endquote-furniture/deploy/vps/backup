@@ -16,7 +16,7 @@ finish() {
 }
 trap finish EXIT
 restic cat config >/dev/null
-./compose exec -T app node -e "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(!r.ok))"
+./compose exec -T app node -e "fetch('http://127.0.0.1:3000/readyz',{headers:{Host:new URL(process.env.APP_ORIGIN).host}}).then(r=>process.exit(!r.ok))"
 objects=$(docker volume inspect endquote-production_objects --format '{{.Mountpoint}}')
 [[ $(docker volume inspect endquote-production_objects --format '{{index .Labels "com.docker.compose.project"}}') == endquote-production ]]
 mkdir "$stage/objects" "$stage/config" "$stage/release"

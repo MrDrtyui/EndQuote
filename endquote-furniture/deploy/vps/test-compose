@@ -27,4 +27,4 @@ SQL
 "${compose[@]}" run --rm --no-deps bucket
 "${compose[@]}" restart postgres storage app
 "${compose[@]}" up --no-deps -d --wait app
-"${compose[@]}" exec -T app node -e "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(!r.ok))"
+"${compose[@]}" exec -T app node -e "fetch('http://127.0.0.1:3000/readyz',{headers:{Host:new URL(process.env.APP_ORIGIN).host}}).then(r=>process.exit(!r.ok))"
