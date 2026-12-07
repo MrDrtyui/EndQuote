@@ -32,7 +32,7 @@ function price(b:Business,d:z.infer<typeof quote>){
     if(!m)throw new Problem(409,'PRICE_CHANGED','Услуга недоступна. Проверьте корзину.')
     const materialBP=c.upholstery[v.upholstery],soilBP=c.contamination[v.contamination]
     const step=b.currency==='KZT'?100:1
-    const surcharge=(bp:number)=>Math.round(m.base*(bp/10000)/step)*step
+    const surcharge=(bp:number)=>Math.round(m.base*bp/(10000*step))*step
     const material=surcharge(materialBP),soil=surcharge(soilBP),extras=v.extras.map(k=>({id:k,amount:c.extras[k]}))
     const unit=m.base+material+soil+extras.reduce((a,e)=>a+e.amount,0)
     return {configuration:v,name:m.name,category:c.categories.find(k=>k.id===m.category)!.name,base:m.base,materialBP,material,soilBP,soil,extras,quantity:v.quantity,unit,total:unit*v.quantity,currency:b.currency}

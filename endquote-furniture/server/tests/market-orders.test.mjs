@@ -40,6 +40,13 @@ test('storefront currency is fixed at onboarding and follows the order across bo
     assert.equal(business.json().currency,currency)
     assert.equal((await owner('PATCH','/api/owner/profile',{currency:'GBP'})).statusCode,400)
     assert.equal((await owner('PATCH','/api/owner/profile',{published:true},{'cf-ipcountry':visitorCountry})).json().currency,currency)
+    if(currency==='GBP'){
+      const {revision,catalog}=(await owner('GET','/api/owner/catalog')).json()
+      catalog.models[0].base=50
+      catalog.upholstery.natural=2900 // £14.50 rounds to £15.
+      const edited=await owner('PUT','/api/owner/catalog',{revision,catalog})
+      assert.equal(edited.statusCode,200,edited.body)
+    }
     const store=(await visitor('GET','/api/public/'+slug)).json()
     assert.equal(store.currency,currency)
     const model=store.catalog.models[0]
@@ -47,8 +54,9 @@ test('storefront currency is fixed at onboarding and follows the order across bo
     const result=await visitor('POST','/api/public/'+slug+'/quote',quote)
     assert.equal(result.statusCode,200,result.body)
     const prices=result.json(),step=currency==='KZT'?100:1
-    const surcharge=basisPoints=>Math.round(model.base*(basisPoints/10000)/step)*step
-    assert.equal(prices.total,2*(model.base+surcharge(1500)+surcharge(2000)+store.catalog.extras.odor))
+    const surcharge=basisPoints=>Math.round(model.base*basisPoints/(10000*step))*step
+    assert.equal(prices.total,2*(model.base+surcharge(store.catalog.upholstery.natural)+surcharge(2000)+store.catalog.extras.odor))
+    if(currency==='GBP') assert.equal(prices.lines[0].material,15)
     assert.equal(prices.currency,currency)
     assert.equal(prices.lines[0].currency,currency)
     const request={...quote,attempt:store.attempt,consent:true,consentVersion:store.consentVersion,uploads:[],

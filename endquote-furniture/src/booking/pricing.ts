@@ -40,8 +40,6 @@ export const EXTRA_OPTIONS: { value: ExtraService; label: string; description: s
   { value: 'pet-hair', label: 'Удаление шерсти', description: 'Если дома есть питомцы' },
 ]
 
-const moneyFormatter = new Intl.NumberFormat('ru-KZ', { maximumFractionDigits: 0 })
-export const formatMoney = (amount: number) => `${moneyFormatter.format(amount)} ₸`
 export type Translate = (ru: string, en: string) => string
 const englishOptions: Record<Upholstery | Contamination | ExtraService, [string, string]> = {
   standard: ['Standard fabric', 'Woven fabric, microfibre and synthetics'],
