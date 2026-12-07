@@ -6,7 +6,7 @@ import type { CartItem, CustomerDetails, DemoOrder, ItemConfiguration } from './
 import { calculateCartTotal, defaultConfiguration, DEMO_PRICING } from './pricing'
 import { getDemoOrder, normalizePhone, readDemoOrders, submitDemoOrder } from './orders'
 import { demoCompany } from './company'
-import { catalogName } from './catalog-copy'
+import { categoryName, modelName } from './catalog-copy'
 import { publicError } from './live/store-response'
 import { useLocale } from '../i18n/LocaleContext'
 import Configurator from './Configurator'
@@ -71,7 +71,7 @@ function useBookingFlow(live?:LiveData) {
   const heading = useRef<HTMLHeadingElement>(null)
   const recent = useMemo(() => live||embedded.enabled ? undefined : readDemoOrders().at(-1), [order, embedded.enabled,live])
   const groups = (live ? [{id:'all',name:'Всё',types:[]}, ...live.categories.map(v=>({...v,types:[v.id]}))] : categories)
-    .map(group => ({...group, name: catalogName(group.name, t)}))
+    .map(group => ({...group, name: categoryName(live ? group.id : group.types.length === 1 ? group.types[0] : group.id, group.name, t)}))
   const availableCart=live?cart.filter(v=>Object.hasOwn(live.pricing.basePrices,v.configuration.modelId)):cart
   const total = quoted??calculateCartTotal(availableCart,live?.pricing), quantity = countItems(availableCart)
   useEffect(()=>{
@@ -102,7 +102,7 @@ function useBookingFlow(live?:LiveData) {
         const model = live.models.find(model => model.id === asset.id)
         return model ? [{...asset, name:model.name, category:model.category}] : []
       }) : value
-      setAssets(available.map(asset => ({...asset, name: catalogName(asset.name, t)})))
+      setAssets(available.map(asset => ({...asset, name: modelName(asset.id, asset.name, t)})))
     }).catch((error: unknown) => {
       if (!abort.signal.aborted) setLoadError(error instanceof Error ? error.message : t('Не удалось загрузить мебель.', 'The furniture could not be loaded.'))
     }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
