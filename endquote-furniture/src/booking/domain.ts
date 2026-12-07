@@ -31,6 +31,7 @@ export interface DemoOrder {
   customer: CustomerDetails
   items: CartItem[]
   total: number
+  currency: 'KZT'
   pricingVersion: string
   demo: true
 }

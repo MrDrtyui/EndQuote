@@ -14,7 +14,7 @@ type Options = {
 const INTERVAL_MS = 30_000
 const LEASE_MS = 120_000
 const BATCH_SIZE = 25
-const money = (amount: number) => new Intl.NumberFormat('ru-KZ', {maximumFractionDigits: 0}).format(amount)
+const money = (amount: number, currency: string) => new Intl.NumberFormat('ru-KZ', {style:'currency',currency,maximumFractionDigits:0}).format(amount)
 
 // This outbox is deliberately separate from order submission. Only committed orders create
 // records, and network errors must never turn an accepted order into a failed checkout.
@@ -60,10 +60,10 @@ export function orderNotifications(db: PrismaClient, config: MailConfig, options
       try {
         const order = await db.cleaningOrder.findUnique({
           where: {id: job.orderId},
-          select: {business: {select: {owner: {select: {normalizedEmail: true, verifiedAt: true}}}}},
+          select: {currency:true,business: {select: {owner: {select: {normalizedEmail: true, verifiedAt: true}}}}},
         })
         const owner = order?.business.owner
-        if (!owner?.verifiedAt || owner.normalizedEmail !== job.recipientEmail) {
+        if (!order || !owner?.verifiedAt || owner.normalizedEmail !== job.recipientEmail) {
           terminal = true
           console.warn('EndQuote order email skipped: recipient no longer verified')
         } else {
@@ -82,7 +82,7 @@ export function orderNotifications(db: PrismaClient, config: MailConfig, options
               to: [job.recipientEmail],
               subject: 'Новая заявка · ' + job.businessName + ' · EndQuote',
               text: 'В EndQuote поступила новая заявка для «' + job.businessName + '».\n\n' +
-                'Предварительная стоимость: ' + money(job.total) + ' ₸.\n' +
+                'Предварительная стоимость: ' + money(job.total,order.currency) + '.\n' +
                 'Открыть заявки: ' + link + '\n\n' +
                 'Детали клиента доступны только в защищённом кабинете EndQuote.\n' +
                 'Это автоматическое уведомление, не подтверждение даты выезда.',

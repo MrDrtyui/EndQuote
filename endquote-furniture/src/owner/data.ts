@@ -8,7 +8,7 @@ export type Business = {
   id: string; slug: string; name: string; city: string; phone: string; description: string; area: string
   published: boolean; editable: boolean; trialEndsAt: string; paidThrough: string | null
   accessState: 'trial' | 'active' | 'expired'; social: Record<string, string>; logoId: string | null
-  catalogRevision: number
+  catalogRevision: number; currency: string
 }
 export type Model = { id: string; name: string; category: string; enabled: boolean; base: number }
 export type Category = { id: string; name: string; enabled: boolean }
@@ -21,9 +21,9 @@ export const statusLabels = { new: 'Новая', accepted: 'В работе', co
 export const statusGroups = { new: 'Новые', accepted: 'В работе', completed: 'Завершённые', cancelled: 'Отменённые' }
 export type Status = keyof typeof statusLabels
 export const statuses = Object.keys(statusLabels) as Status[]
-export type Summary = { counts: Record<Status, number>; estimate: number }
+export type Summary = { counts: Record<Status, number>; estimate: number; currency: string }
 export type Order = {
-  id: string; createdAt: string; status: Status; total: number
+  id: string; createdAt: string; status: Status; total: number; currency: string
   contact: { name: string; phone: string; address: string; preferredDate: string; comment: string }
 }
 export type OrderPage = { orders: Order[]; cursor: string | null }

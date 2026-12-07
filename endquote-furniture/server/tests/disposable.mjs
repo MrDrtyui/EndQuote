@@ -57,8 +57,9 @@ try{
     }finally{await control.end()}
   }
   run('npm',['run','build'],{cwd:root,env:{...env,NODE_ENV:'production'},stdio:'inherit'});command('npm',['test'],root)
-  proc=spawn(process.execPath,['dist/src/main.js'],{cwd:server,env,stdio:'inherit'})
+  proc=spawn(process.execPath,['dist/src/main.js'],{cwd:server,env:{...env,TRUSTED_PROXY_IP:'127.0.0.1'},stdio:'inherit'})
   await ready(origin+'/readyz')
+  command(process.execPath,['tools/test-regional-ui.mjs'],root)
   command(process.execPath,['tools/test-tenants.mjs'],root)
   command(process.execPath,['tests/rehearse.mjs'])
 }finally{

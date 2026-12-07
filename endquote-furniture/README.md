@@ -6,7 +6,15 @@ Project directory: `/Users/ila/dev/projects/renameme/endquote-furniture`.
 
 ## SaaS service
 
-`/owner` is the business workspace; `/admin` is the separate subscription console. Registration creates an owner, onboarding creates a draft with a 14-day trial, and publication opens `/<slug>` to customers. `/chistodom` remains the browser-local demo. Orders are KZT estimates; a requested date is not a confirmed booking.
+`/owner` is the business workspace and `/admin` is the separate subscription console. Registration creates an owner, onboarding creates a draft with a 14-day trial, and publication opens `/<slug>` to customers. `/chistodom` remains the browser-local demo. An order records an estimate in the storefront currency. The operator confirms the visit date separately.
+
+### Public language and pricing
+
+The landing page, storefront and checkout negotiate Russian or English from `Accept-Language`. A missing language preference defaults to Russian and an unsupported language defaults to English. The public endpoint `GET /api/locale` returns the language, visitor country, subscription currency and current plan totals.
+
+The server reads `CF-IPCountry` only from the immediate proxy configured in `TRUSTED_PROXY_IP`. The VPS Compose configuration sets this to the tunnel container’s fixed address. Enable Cloudflare’s [Add visitor location headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-ipcountry) for the zone. A direct connection, missing country or unknown Cloudflare location uses Kazakhstan as the fallback.
+
+Subscription prices for Kazakhstan (KZT), Russia (RUB) and the United Kingdom (GBP) are fixed in `server/src/regional.ts`. Other countries currently use the Kazakhstan price list. A storefront takes its cleaning currency from the owner’s location when the draft is created. Later visitors see that same currency, including when travelling, and each submitted order keeps its currency. Existing storefronts and orders use KZT.
 
 **Local setup:** use Node 24 LTS, PostgreSQL 17+, and a dedicated private S3-compatible bucket. Install with `npm ci` here and in `server/`. Export the settings in `server/.env.example` from a private environment file. Use the migration role only for schema management; the runtime role needs table DML, not ownership, superuser or schema creation. With `APP_ORIGIN=http://127.0.0.1:3000`:
 

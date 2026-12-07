@@ -14,6 +14,7 @@ import {accounts} from './account.js'
 import {newTotpSecret,encryptTotp,decryptTotp,verifyTotp,totpUri} from './admin-security.js'
 import {social} from './social.js'
 import {orderNotifications} from './notifications.js'
+import {currencyForCountry, requestCountry, requestLanguage, subscriptionPlans} from './regional.js'
 
 export const environment = z.object({
   APP_ORIGIN: z.url().refine(s => {
@@ -115,6 +116,14 @@ export async function makeApp(config: z.infer<typeof environment>,clock:CommitCl
     reply.setCookie(name('owner'),token,{...options,maxAge:7*86400}).clearCookie(name('owner-challenge'),options)
     return mac('owner'+token)
   }
+  app.get('/api/locale', async (req, reply) => {
+    const country = requestCountry(req, config.TRUSTED_PROXY_IP)
+    const currency = currencyForCountry(country)
+    const language = requestLanguage(req.headers['accept-language'])
+    reply.header('Vary', 'Accept-Language, CF-IPCountry').header('Content-Language', language)
+    return {language, country, currency, plans: subscriptionPlans(currency)}
+  })
+
   app.get('/api/auth/session',async (req,reply) => {
     const owner = await identity(req)
     return {owner,providers:providers(),mailReady:mail.mailReady,onboarded:owner ? Boolean(await db.business.count({where:{ownerId:owner.id}})) : false,csrf:challenge(req,reply)}
@@ -129,7 +138,8 @@ export async function makeApp(config: z.infer<typeof environment>,clock:CommitCl
     const id=await ownerId(req)
     const owner=await db.owner.findUnique({where:{id},select:{verifiedAt:true}})
     if(!owner?.verifiedAt)throw new Problem(403,'VERIFY','Сначала подтвердите почту, чтобы завершить регистрацию.')
-    const b=await onboard(db,id,profile.parse(req.body))
+    const currency=currencyForCountry(requestCountry(req,config.TRUSTED_PROXY_IP))
+    const b=await onboard(db,id,profile.parse(req.body),currency)
     return reply.code(201).send(ownerView(b))
   })
   app.get('/api/owner/storefront-status/:slug',async req=>{

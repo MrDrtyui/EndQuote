@@ -23,7 +23,7 @@ const deploy=(dsn,args,config='prisma.config.ts')=>run(cli,['migrate',...args,'-
 const s3=new S3Client({endpoint:e.S3_ENDPOINT,region:'us-east-1',forcePathStyle:true,credentials:{accessKeyId:e.S3_ACCESS_KEY,secretAccessKey:e.S3_SECRET_KEY}})
 async function fingerprint(dsn){
   const c=new pg.Client({connectionString:dsn});await c.connect()
-  try{return (await c.query(`SELECT b.id,b."catalogRevision",o.id AS "order",o.total,l.snapshot,u.key
+  try{return (await c.query(`SELECT b.id,b."catalogRevision",b.currency AS "storeCurrency",o.id AS "order",o.total,o.currency AS "orderCurrency",l.snapshot,u.key
     FROM "Business" b LEFT JOIN "CleaningOrder" o ON o."businessId"=b.id LEFT JOIN "OrderLine" l ON l."orderId"=o.id LEFT JOIN "Upload" u ON u."orderId"=o.id
     ORDER BY b.id,o.id,l.position,u.id`)).rows}finally{await c.end()}
 }
@@ -48,16 +48,32 @@ try{
   const config=join(dir,'prisma.config.mjs')
   writeFileSync(config,`export default {schema:${JSON.stringify(resolve('prisma/schema.prisma'))},migrations:{path:${JSON.stringify(migrations)}},datasource:{url:process.env.MIGRATION_DATABASE_URL}}`)
   deploy(upgrade,['deploy'],config)
-  // Populate the phase-3 owner shape before upgrading. New account columns do not exist there yet.
+  // Populate only columns that existed in phase 3. PostgreSQL matches JSON fields
+  // by column name, so later account and currency fields are omitted from the fixture.
   const oldDb=new pg.Client({connectionString:upgrade})
   await oldDb.connect()
   try{
-    const owners=await db.query('SELECT id,"normalizedEmail","passwordHash","createdAt" FROM "Owner"')
-    for(const row of owners.rows)await oldDb.query('INSERT INTO "Owner"(id,"normalizedEmail","passwordHash","createdAt") VALUES($1,$2,$3,$4)',[row.id,row.normalizedEmail,row.passwordHash,row.createdAt])
+    for(const table of ['Owner','OwnerSession','Business','Slug','Customer','CleaningOrder','OrderLine','Upload','StatusEvent']){
+      // Phase 3 wrote the line currency directly into the price snapshot.
+      const record=table==='OrderLine'
+        ? `jsonb_set(to_jsonb(source),'{snapshot,currency}','"KZT"'::jsonb)`
+        : 'to_jsonb(source)'
+      const {rows}=await db.query(`SELECT ${record}::text AS document FROM "${table}" source`)
+      for(const {document} of rows){
+        await oldDb.query(`INSERT INTO "${table}" SELECT * FROM json_populate_record(NULL::"${table}",$1::json)`,[document])
+      }
+    }
   }finally{await oldDb.end()}
-  const tables=['OwnerSession','Business','Slug','Customer','CleaningOrder','OrderLine','Upload','StatusEvent']
-  run('pg_dump',['--format=custom','--data-only','--file',join(dir,'fixtures.dump'),...tables.flatMap(t=>['--table','"'+t+'"']),url.href])
-  run('pg_restore',['--exit-on-error','--no-owner','--dbname',upgrade,join(dir,'fixtures.dump')])
-  deploy(upgrade,['deploy']);deploy(upgrade,['status']);assert.deepEqual(await fingerprint(upgrade),source)
+  deploy(upgrade,['deploy']);deploy(upgrade,['status'])
+  const upgraded=await fingerprint(upgrade)
+  for(const row of upgraded){
+    assert.equal(row.storeCurrency,'KZT')
+    if(row.order) assert.equal(row.orderCurrency,'KZT')
+  }
+  const expectedLegacy=source.map(row=>({
+    ...row,storeCurrency:'KZT',orderCurrency:row.order?'KZT':null,
+    snapshot:row.snapshot?{...row.snapshot,currency:'KZT'}:null,
+  }))
+  assert.deepEqual(upgraded,expectedLegacy)
   console.log('PASS: fresh/repeat deploy, populated phase-3 upgrade, restore to separate DB and private bucket with snapshot and object-byte comparisons.')
 }finally{await db.end();s3.destroy()}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Filter, Image as ImageIcon, MapPin, Phone, Search, X } from 'lucide-react'
-import { describeConfiguration, formatMoney } from '../booking/pricing'
+import { describeConfiguration } from '../booking/pricing'
+import { formatMoney } from '../i18n/money'
 import { api, ApiError } from './api'
 import { dateLabel, dateTime, problem, statusGroups, statusLabels, statuses, useResource, type Order, type OrderDetail, type OrderPage, type Status } from './data'
 import { Button, Empty, Feedback, LoadError, Loading, Modal, Notice, PageHeading, RefreshButton, StatusIcon, StatusBadge, type Message } from './ui'
@@ -11,7 +12,7 @@ export function OrderList({ orders, open, selected, compact = false }: { orders:
       <span className="ow-order-id">#{order.id.slice(0, 7)}</span>
       <span className="ow-order-customer">{order.contact.name}</span>
       <span className="ow-order-meta">{compact ? <StatusBadge status={order.status} /> : order.contact.phone}</span>
-      <b>{formatMoney(order.total)}</b><time dateTime={order.createdAt}>{dateTime(order.createdAt)}</time>
+      <b>{formatMoney(order.total, order.currency, 'ru')}</b><time dateTime={order.createdAt}>{dateTime(order.createdAt)}</time>
     </button></li>)}</ul>
 }
 
@@ -98,9 +99,9 @@ export function OrderDrawer({ id, editable, close, onChange }: { id: string; edi
         <div><dt><CalendarDays size={15} />Желаемая дата</dt><dd>{dateLabel(order.contact.preferredDate)}</dd></div></dl>
       {order.contact.comment && <section><h3>Комментарий клиента</h3><p>{order.contact.comment}</p></section>}
       <section><h3>Состав заявки</h3><ul className="ow-detail-items">{order.lines.map(({ snapshot: line }, i) => <li key={i}>
-        <div><strong>{line.name}</strong><small>{line.quantity} × {formatMoney(line.unit)}</small>
-          {line.configuration && <><small>{describeConfiguration(line.configuration)}</small>{line.configuration.notes && <small>{line.configuration.notes}</small>}</>}</div><b>{formatMoney(line.total)}</b>
-      </li>)}</ul><div className="ow-detail-total"><span>Предварительная сумма</span><strong>{formatMoney(order.total)}</strong></div></section>
+        <div><strong>{line.name}</strong><small>{line.quantity} × {formatMoney(line.unit, order.currency, 'ru')}</small>
+          {line.configuration && <><small>{describeConfiguration(line.configuration)}</small>{line.configuration.notes && <small>{line.configuration.notes}</small>}</>}</div><b>{formatMoney(line.total, order.currency, 'ru')}</b>
+      </li>)}</ul><div className="ow-detail-total"><span>Предварительная сумма</span><strong>{formatMoney(order.total, order.currency, 'ru')}</strong></div></section>
       {order.photos.length > 0 && <section><h3>Фотографии</h3><div className="ow-photos">{order.photos.map((photo, i) => <a key={photo.id} href={'/api/owner/photos/' + photo.id} target="_blank" rel="noreferrer" aria-label={'Открыть фото ' + (i + 1)}>
         <img src={'/api/owner/photos/' + photo.id} alt={'Фото ' + (i + 1)} /><ImageIcon size={13} /></a>)}</div></section>}
       <details className="ow-disclosure"><summary><Clock3 size={15} />История заявки<ChevronRight size={15} /></summary>

@@ -1,18 +1,26 @@
 import {useEffect,useState,useRef,createContext,useContext} from 'react'
+import {useLocale} from '../../i18n/LocaleContext'
 import {Failure,loadStore,read,type StoreStatus} from './store-response'
 import {StoreNotice} from './StoreNotice'
 import BookingApp from '../BookingApp'
 import type {BusinessProfile} from '../company'
 import type {PricingConfiguration} from '../pricing'
 import type {CartItem,CustomerDetails} from '../domain'
-type Data={profile:{slug:string;name:string;city:string;area:string;description:string;phone:string;social:Record<string,string>;logo:string|null};
+type Receipt = {reference: string; total: number; currency: string}
+type Data={currency:string;timeZone:string;profile:{slug:string;name:string;city:string;area:string;description:string;phone:string;social:Record<string,string>;logo:string|null};
   catalog:{categories:{id:string;name:string}[];models:{id:string;name:string;category:string;base:number}[];upholstery:PricingConfiguration['upholstery'];contamination:PricingConfiguration['contamination'];extras:PricingConfiguration['extras']};
   revision:number;consentVersion:string;csrf:string;attempt:string;proof:string}
-export type Store={company:BusinessProfile;pricing:PricingConfiguration;live:boolean;preview:boolean;logo?:string|null}
+export type Store={timeZone:string;company:BusinessProfile;pricing:PricingConfiguration;live:boolean;preview:boolean;logo?:string|null}
 export const StoreContext=createContext<Store|null>(null)
-export const useStore=()=>useContext(StoreContext)!
-export type LiveData=Store&{categories:Data['catalog']['categories'];models:Data['catalog']['models'];quote:(cart:CartItem[])=>Promise<number>;submit:(cart:CartItem[],customer:CustomerDetails)=>Promise<{reference:string;total:number}>;restart:()=>void}
+export function useStore() {
+  const store = useContext(StoreContext)!
+  const { language, t, money } = useLocale()
+  const formatMoney = (amount: number, currency = store.pricing.currency) => money(amount, currency)
+  return { ...store, language, t, formatMoney }
+}
+export type LiveData=Store&{categories:Data['catalog']['categories'];models:Data['catalog']['models'];quote:(cart:CartItem[])=>Promise<number>;submit:(cart:CartItem[],customer:CustomerDetails)=>Promise<Receipt>;restart:()=>void}
 export default function LiveStore({slug,preview=false}:{slug:string;preview?:boolean}){
+  const {t} = useLocale()
   const [again,retry]=useState(0)
   const url=preview?'/api/owner/preview':'/api/public/'+slug
   const key=url+':'+again
@@ -42,15 +50,15 @@ export default function LiveStore({slug,preview=false}:{slug:string;preview?:boo
     throw error
   }
   const fraction=<K extends string>(v:Record<K,number>)=>Object.fromEntries(Object.entries(v).map(([k,n])=>[k,Number(n)/10000])) as Record<K,number>
-  const live:LiveData={live:true,preview,logo:p.logo,company:{...p,initials:p.name.slice(0,2),tagline:p.description||'Химчистка мебели на дому',phoneHref:'tel:'+p.phone,messengerHref:'https://wa.me/'+p.phone.replace(/\D/g,''),socialLinks:Object.entries(p.social).map(([k,href])=>({kind:k as 'instagram'|'tiktok',label:k,href})),demo:false},
-    pricing:{version:String(data.revision),basePrices:Object.fromEntries(c.models.map(m=>[m.id,m.base])),upholstery:fraction(c.upholstery),contamination:fraction(c.contamination),extras:c.extras},
+  const live:LiveData={timeZone:data.timeZone,live:true,preview,logo:p.logo,company:{...p,initials:p.name.slice(0,2),tagline:p.description||t('Химчистка мебели на дому','Upholstery cleaning at home'),phoneHref:'tel:'+p.phone,messengerHref:'https://wa.me/'+p.phone.replace(/\D/g,''),socialLinks:Object.entries(p.social).map(([k,href])=>({kind:k as 'instagram'|'tiktok',label:k,href})),demo:false},
+    pricing:{currency:data.currency,version:String(data.revision),basePrices:Object.fromEntries(c.models.map(m=>[m.id,m.base])),upholstery:fraction(c.upholstery),contamination:fraction(c.contamination),extras:c.extras},
     categories:c.categories,models:c.models,restart(){uploaded.clear();retry(x=>x+1)},
     async quote(cart){
       try{return (await read<{total:number}>(url+'/quote',{method:'POST',headers:{'X-CSRF-Token':data.csrf,'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision,items:cart.map(v=>v.configuration)})})).total}
       catch(e){return refreshOnConflict(e,data)}
     },
     async submit(cart,customer){
-      if(preview)throw new Error('Предпросмотр доступен только для чтения.')
+      if(preview)throw new Error(t('Предпросмотр доступен только для чтения.', 'Preview is read-only.'))
       const headers={'X-CSRF-Token':data.csrf,'X-Attempt-Proof':data.proof,'X-Attempt':data.attempt,'Idempotency-Key':data.attempt}
       const {photos,...contact}=customer
       const ids:string[]=[]
@@ -67,8 +75,10 @@ export default function LiveStore({slug,preview=false}:{slug:string;preview?:boo
         ids.push(uploaded.get(photo.id)!)
       }
       try{
-        const result=await read<{reference:string;total?:number}>(url+'/orders',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision,items:cart.map(v=>v.configuration),contact,consent:true,consentVersion:data.consentVersion,uploads:ids,attempt:data.attempt})})
-        return {reference:result.reference,total:result.total??(await read<{total:number}>(url+'/receipts/'+result.reference)).total}
+        const result=await read<{reference:string;total?:number;currency?:string}>(url+'/orders',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision,items:cart.map(v=>v.configuration),contact,consent:true,consentVersion:data.consentVersion,uploads:ids,attempt:data.attempt})})
+        if (result.total !== undefined && result.currency) return { reference: result.reference, total: result.total, currency: result.currency }
+        const receipt = await read<{total:number;currency:string}>(url+'/receipts/'+result.reference)
+        return { reference: result.reference, total: receipt.total, currency: receipt.currency }
       }catch(e){return refreshOnConflict(e,data)}
     }}
   return <BookingApp live={live}/>

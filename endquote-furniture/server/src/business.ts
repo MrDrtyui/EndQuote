@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { type Business, type Prisma, type PrismaClient } from './generated/client.js'
+import { type Business, type Currency, type Prisma, type PrismaClient } from './generated/client.js'
 import { Problem } from './app.js'
 import { starter } from './catalog.js'
 
@@ -24,8 +24,8 @@ export async function owned(db:PrismaClient,ownerId:string) {
   if(!b) throw missing()
   return b
 }
-export function onboard(db:PrismaClient,ownerId:string,data:z.infer<typeof profile>) {
-  return db.business.create({data:{...data,ownerId,catalog:starter(),trialEndsAt:new Date(Date.now()+14*86400_000),slugs:{create:{name:data.slug}}}})
+export function onboard(db:PrismaClient,ownerId:string,data:z.infer<typeof profile>,currency:Currency) {
+  return db.business.create({data:{...data,ownerId,currency,catalog:starter(currency),trialEndsAt:new Date(Date.now()+14*86400_000),slugs:{create:{name:data.slug}}}})
 }
 export function ownerView(b:Business) {
   const {catalog,ownerId,...rest}=b
