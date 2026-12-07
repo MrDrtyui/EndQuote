@@ -54,7 +54,11 @@ try{
   await oldDb.connect()
   try{
     for(const table of ['Owner','OwnerSession','Business','Slug','Customer','CleaningOrder','OrderLine','Upload','StatusEvent']){
-      const {rows}=await db.query(`SELECT row_to_json(source)::text AS document FROM "${table}" source`)
+      // Phase 3 wrote the line currency directly into the price snapshot.
+      const record=table==='OrderLine'
+        ? `jsonb_set(to_jsonb(source),'{snapshot,currency}','"KZT"'::jsonb)`
+        : 'to_jsonb(source)'
+      const {rows}=await db.query(`SELECT ${record}::text AS document FROM "${table}" source`)
       for(const {document} of rows){
         await oldDb.query(`INSERT INTO "${table}" SELECT * FROM json_populate_record(NULL::"${table}",$1::json)`,[document])
       }
@@ -66,6 +70,10 @@ try{
     assert.equal(row.storeCurrency,'KZT')
     if(row.order) assert.equal(row.orderCurrency,'KZT')
   }
-  assert.deepEqual(upgraded,source)
+  const expectedLegacy=source.map(row=>({
+    ...row,storeCurrency:'KZT',orderCurrency:row.order?'KZT':null,
+    snapshot:row.snapshot?{...row.snapshot,currency:'KZT'}:null,
+  }))
+  assert.deepEqual(upgraded,expectedLegacy)
   console.log('PASS: fresh/repeat deploy, populated phase-3 upgrade, restore to separate DB and private bucket with snapshot and object-byte comparisons.')
 }finally{await db.end();s3.destroy()}
