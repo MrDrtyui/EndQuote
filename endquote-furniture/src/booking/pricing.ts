@@ -1,6 +1,7 @@
 import type { CartItem, Contamination, ExtraService, ItemConfiguration, Upholstery } from './domain.ts'
 
 export interface PricingConfiguration {
+  currency: string
   version: string
   basePrices: Record<string, number>
   upholstery: Record<Upholstery, number>
@@ -10,6 +11,7 @@ export interface PricingConfiguration {
 
 /** Example company-owned KZT tariffs. Replace configuration, not UI, for live pricing. */
 export const DEMO_PRICING: PricingConfiguration = {
+  currency: 'KZT',
   version: 'chistodom-demo-2026-01',
   basePrices: {
     'sofa-2-seater': 9000, 'sofa-3-seater': 12000, 'sofa-4-seater': 15000,
@@ -40,7 +42,29 @@ export const EXTRA_OPTIONS: { value: ExtraService; label: string; description: s
 
 const moneyFormatter = new Intl.NumberFormat('ru-KZ', { maximumFractionDigits: 0 })
 export const formatMoney = (amount: number) => `${moneyFormatter.format(amount)} ₸`
-const roundMoney = (amount: number) => Math.round(amount / 100) * 100
+export type Translate = (ru: string, en: string) => string
+const englishOptions: Record<Upholstery | Contamination | ExtraService, [string, string]> = {
+  standard: ['Standard fabric', 'Woven fabric, microfibre and synthetics'],
+  natural: ['Natural fabric', 'Cotton, linen and blends'],
+  delicate: ['Delicate fabric', 'Velour, velvet and other delicate fabrics'],
+  light: ['Light', 'Freshen up and remove dust'],
+  normal: ['Moderate', 'Everyday wear and stains'],
+  heavy: ['Heavy', 'Multiple stains or ingrained dirt'],
+  odor: ['Odour removal', 'Additional deodorising treatment'],
+  protection: ['Fabric protection', 'Protective treatment after cleaning'],
+  'pet-hair': ['Pet hair removal', 'For furniture used by pets'],
+}
+export function localizedPricingOptions(t: Translate) {
+  function localize<T extends {value: keyof typeof englishOptions; label: string; description: string}>(option: T) {
+    const [label, description] = englishOptions[option.value]
+    return { ...option, label: t(option.label, label), description: t(option.description, description) }
+  }
+  return {
+    upholstery: UPHOLSTERY_OPTIONS.map(localize),
+    contamination: CONTAMINATION_OPTIONS.map(localize),
+    extras: EXTRA_OPTIONS.map(localize),
+  }
+}
 
 export function calculateItemPrice(configuration: ItemConfiguration, pricing = DEMO_PRICING) {
   const { modelId, quantity, upholstery, contamination, extras } = configuration
@@ -49,8 +73,10 @@ export function calculateItemPrice(configuration: ItemConfiguration, pricing = D
   if (!Object.hasOwn(pricing.upholstery, upholstery) || !Object.hasOwn(pricing.contamination, contamination)) throw new Error('Проверьте выбранные параметры чистки.')
   if (!Array.isArray(extras) || extras.some((extra) => !Object.hasOwn(pricing.extras, extra))) throw new Error('Проверьте дополнительные услуги.')
   const base = pricing.basePrices[modelId]
-  const upholsterySurcharge = roundMoney(base * pricing.upholstery[upholstery])
-  const contaminationSurcharge = roundMoney(base * pricing.contamination[contamination])
+  const increment = pricing.currency === 'KZT' ? 100 : 1
+  const surcharge = (rate: number) => Math.round(base * Math.round(rate * 10000) / (10000 * increment)) * increment
+  const upholsterySurcharge = surcharge(pricing.upholstery[upholstery])
+  const contaminationSurcharge = surcharge(pricing.contamination[contamination])
   const extrasTotal = [...new Set(extras)].reduce((sum, extra) => sum + pricing.extras[extra], 0)
   const unitPrice = base + upholsterySurcharge + contaminationSurcharge + extrasTotal
   if (![base, upholsterySurcharge, contaminationSurcharge, extrasTotal, unitPrice].every((value) => Number.isFinite(value) && value >= 0)) throw new Error('Не удалось рассчитать цену. Проверьте тарифы.')

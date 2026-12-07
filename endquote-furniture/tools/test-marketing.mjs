@@ -9,7 +9,7 @@ const output = path.join(root, 'reports/marketing')
 const url = process.env.MARKETING_URL || 'http://127.0.0.1:5173/'
 await mkdir(output, { recursive: true })
 const report = { status: 'running', url, widths: [], checks: {}, errors: [] }
-const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--no-sandbox'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined), headless: true, args: ['--no-sandbox'] })
 let currentPage
 function assert(value, message) { if (!value) throw new Error(message) }
 async function overflow(page) {
@@ -19,8 +19,40 @@ async function shot(page, name, fullPage = false) {
   await page.screenshot({ path: path.join(output, name), fullPage, animations: 'disabled', scale: 'css' })
 }
 try {
+  for (const [country, language, currency, sign] of [
+    ['KZ', 'ru', 'KZT', /₸|KZT/],
+    ['RU', 'ru', 'RUB', /₽|RUB/],
+    ['GB', 'en', 'GBP', /£|GBP/],
+    ['GB', 'ru', 'GBP', /£|GBP/],
+  ]) {
+    const context = await browser.newContext({
+      locale: language === 'ru' ? 'ru-RU' : 'en-GB',
+      extraHTTPHeaders: { 'Accept-Language': language, 'CF-IPCountry': country },
+    })
+    try {
+      const page = await context.newPage()
+      currentPage = page
+      const localeResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/locale')
+      await page.goto(url)
+      const region = await (await localeResponse).json()
+      assert(region.language === language && region.country === country && region.currency === currency, `Unexpected locale for ${language}/${country}`)
+      await expect(page.locator('html')).toHaveAttribute('lang', language)
+      await expect(page.locator('h1')).toHaveText(language === 'ru' ? 'Ваши услуги. Ваши цены. Одна ссылка.' : 'Your services. Your prices. One link.')
+      await expect(page.locator('.eq-plan-card')).toHaveCount(4)
+      for (const card of await page.locator('.eq-plan-card').all()) {
+        await expect(card.locator('.eq-plan-rate strong')).toHaveText(sign)
+      }
+      for (const card of await page.locator('.eq-plan-card:not(.eq-plan-card--trial)').all()) {
+        const termTotal = await card.locator('.eq-plan-payment span').first().innerText()
+        const enquiry = new URL(await card.locator('.eq-plan-action').getAttribute('href')).searchParams.get('text')
+        assert(sign.test(termTotal) && sign.test(enquiry), `Incorrect subscription currency for ${language}/${country}`)
+      }
+    } finally {
+      await context.close()
+    }
+  }
   for (const width of [390, 360, 768, 1440]) {
-    const context = await browser.newContext({ viewport: { width, height: width > 700 ? 1000 : 844 }, deviceScaleFactor: 2, isMobile: width < 700, hasTouch: width < 700, locale: 'ru-RU' })
+    const context = await browser.newContext({ viewport: { width, height: width > 700 ? 1000 : 844 }, deviceScaleFactor: 2, isMobile: width < 700, hasTouch: width < 700, locale: 'ru-RU', extraHTTPHeaders: { 'Accept-Language': 'ru-RU,ru;q=0.9', 'CF-IPCountry': 'KZ' } })
     const page = await context.newPage(); currentPage = page
     const errors = [], requests = [], writes = []
     page.on('pageerror', (error) => errors.push(error.message))

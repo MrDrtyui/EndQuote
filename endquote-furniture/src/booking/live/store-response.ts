@@ -1,3 +1,5 @@
+import type { Translate } from '../pricing.ts'
+
 export type StoreStatus =
   | {kind:'closed'|'missing'|'error'|'loading'|'preview-login'}
   | {kind:'unpublished'; name:string}
@@ -48,4 +50,25 @@ export async function loadStore<T>(slug:string, preview:boolean):Promise<{kind:'
     if (error instanceof Failure && error.status===410) return {kind:'closed'}
     return {kind:'error'}
   }
+}
+
+export function publicError(error: unknown, t: Translate, fallback: string) {
+  if (!(error instanceof Failure)) return fallback
+  const messages: Record<string, string> = {
+    PRICE_CHANGED: 'Pricing or availability has changed. Please review your updated order.',
+    CONSENT_CHANGED: 'Please review and accept the updated consent notice.',
+    DATE: 'Please check your preferred date.',
+    CSRF: 'Refresh the page and try again.',
+    KEY_REUSED: 'This request was already used. Refresh the page to start a new request.',
+    TOTAL: 'This order is too large.',
+    INVALID: 'Check the details you entered.',
+    NOT_FOUND: 'Refresh the page and try again.',
+    UNAVAILABLE: 'Online booking is temporarily unavailable.',
+    RATE_LIMIT: 'Too many requests. Please try again later.',
+    STORAGE: 'Photo storage is temporarily unavailable.',
+    TOO_LARGE: 'The upload is too large.',
+    QUOTA: 'The photo limit has been reached.',
+    IMAGE: 'Please choose a valid JPG, PNG or WebP image.',
+  }
+  return t(error.message || fallback, messages[error.code] || fallback)
 }

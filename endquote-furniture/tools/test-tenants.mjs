@@ -21,8 +21,8 @@ const fixtureUrl=new URL(process.env.MIGRATION_DATABASE_URL)
 assert.equal(fixtureUrl.host,new URL(DATABASE_URL).host);assert.equal(fixtureUrl.pathname,'/'+TEST_DB_NAME)
 const fixture=new Client({connectionString:fixtureUrl.href});await fixture.connect()
 try{
-  const isolated=await browser.newContext(),embed=await isolated.newPage()
-  const writes=[];embed.on('request',r=>{if(r.url().startsWith(origin+'/api/'))writes.push(r.url())})
+  const isolated=await browser.newContext({locale:'ru-RU'}),embed=await isolated.newPage()
+  const writes=[];embed.on('request',r=>{if(r.url().startsWith(origin+'/api/') && !(r.method()==='GET' && r.url()===origin+'/api/locale'))writes.push(r.url())})
   await isolated.addInitScript(()=>{localStorage.setItem('endquote.demo.basket.chistodom.v1','guard');localStorage.setItem('endquote.demo.orders.v1','guard')})
   for(const stage of ['catalog','model','price','request']){
     await embed.goto(origin+'/chistodom?embed=marketing&order=foreign&stage='+stage)
@@ -38,7 +38,8 @@ try{
   assert.equal((await embed.goto(origin+'/unknown-'+run+'?embed=marketing')).status(),404)
   await expect(embed.getByRole('heading',{name:'Витрина не найдена'})).toBeVisible();await isolated.close()
   for(const [i,price] of [12340,56780].entries()){
-    const slug=`test-${run}-${i}`,owner=await browser.newContext(),p=await owner.newPage()
+    const storeCurrency=i?'GBP':'KZT'
+    const slug=`test-${run}-${i}`,owner=await browser.newContext({locale:'ru-RU',extraHTTPHeaders:{'CF-IPCountry':i?'GB':'KZ'}}),p=await owner.newPage()
     owners.push(owner)
     const password=randomBytes(24).toString('hex'),width=i?390:360
     await p.setViewportSize({width,height:844})
@@ -67,8 +68,8 @@ try{
     await fixture.query('UPDATE "Owner" SET "verifiedAt"=now() WHERE "normalizedEmail"=$1',[slug+'@example.test'])
     await p.reload()
     await p.getByLabel('Название компании').fill(slug)
-    await p.getByLabel('Город').fill('Алматы')
-    await p.getByLabel('Телефон').fill('+77000000001')
+    await p.getByLabel('Город').fill(i?'London':'Алматы')
+    await p.getByLabel('Телефон').fill(i?'+44 7700 900123':'+77000000001')
     await p.getByLabel('Адрес витрины').fill(slug)
     await p.getByRole('button',{name:'Сохранить черновик'}).click()
     await expect(p.getByText('Витрина создана',{exact:true})).toBeVisible()
@@ -104,10 +105,19 @@ try{
     await expect(p.getByText('Цены сохранены')).toBeVisible()
     if(!i) await p.getByRole('button',{name:'Ещё',exact:true}).click()
     await p.getByRole('link',{name:'Витрина',exact:true}).click()
+    if(i){
+      await p.getByRole('button',{name:'Профиль',exact:true}).click()
+      await expect(p.getByLabel('Телефон')).toHaveValue('+447700900123')
+      await p.getByLabel('Телефон').fill('+44 (7700) 900124')
+      await p.getByRole('button',{name:'Сохранить профиль'}).click()
+      await expect(p.getByText('Профиль сохранён',{exact:true})).toBeVisible()
+      await expect(p.getByLabel('Телефон')).toHaveValue('+447700900124')
+      await p.getByRole('button',{name:'Публикация',exact:true}).click()
+    }
     await p.getByRole('button',{name:'Опубликовать',exact:true}).click()
     await p.getByRole('dialog').getByRole('button',{name:'Опубликовать',exact:true}).click()
     await expect(p.getByRole('button',{name:'Снять с публикации'})).toBeVisible()
-    const customer=await browser.newContext({viewport:i?{width:390,height:844}:{width:1440,height:900}}),page=await customer.newPage()
+    const customer=await browser.newContext({locale:'ru-RU',extraHTTPHeaders:{'CF-IPCountry':i?'RU':'GB'},viewport:i?{width:390,height:844}:{width:1440,height:900}}),page=await customer.newPage()
     customers.push(customer)
     if(i)await customer.addCookies(await owners[0].cookies()) // Even signed-in A is a customer on B.
     await page.goto(origin+'/'+slug+'?embed=marketing&stage=request')
@@ -117,7 +127,8 @@ try{
     await page.getByRole('button',{name:'Добавить в заказ'}).click()
     const quote=page.waitForResponse(r=>r.url().endsWith('/quote'))
     await page.getByRole('button',{name:'Перейти к заказу'}).click()
-    assert.equal((await (await quote).json()).total,price)
+    const quoted=await (await quote).json()
+    assert.deepEqual([quoted.total,quoted.currency],[price,storeCurrency])
     await page.getByRole('button',{name:'Перейти к контактам'}).click()
     await page.locator('#contact-name').fill('Тест Клиент')
     await page.locator('#contact-phone').fill('+77000000002')
@@ -129,13 +140,16 @@ try{
     await page.getByRole('button',{name:'Отправить заявку',exact:true}).click()
     const submitted=await response
     assert.equal(submitted.status(),201,await submitted.text())
-    const receipt=(await submitted.json()).reference
+    const confirmation=await submitted.json()
+    assert.equal(confirmation.currency,storeCurrency)
+    const receipt=confirmation.reference
     await expect(page.getByRole('heading',{name:'Заявка отправлена'})).toBeVisible()
     const get=async path=>(await owner.request.get(origin+'/api/owner/'+path)).json()
     const list=await get('orders')
-    assert.equal(list.orders.length,1);assert.equal(list.orders[0].total,price)
+    assert.equal(list.orders.length,1);assert.deepEqual([list.orders[0].total,list.orders[0].currency],[price,storeCurrency])
     const detail=await get('orders/'+list.orders[0].id)
     assert.equal(detail.lines[0].snapshot.base,price);assert.equal(detail.photos.length,1)
+    assert.equal(detail.currency,storeCurrency);assert.equal(detail.lines[0].snapshot.currency,storeCurrency)
     await p.getByRole('link',{name:'Заявки',exact:true}).click()
     await p.getByRole('searchbox',{name:'Поиск заявок'}).fill('Тест Клиент')
     await p.getByRole('button',{name:/Тест Клиент/}).click()
@@ -171,7 +185,7 @@ try{
   }
   const email=run+'-operator@example.test',password=randomBytes(24).toString('hex')
   await fixture.query('INSERT INTO "PlatformAdmin"(id,email,"passwordHash") VALUES(gen_random_uuid(),$1,$2)',[email,await serverRequire('argon2').hash(password)])
-  const admin=await browser.newContext(),page=await admin.newPage()
+  const admin=await browser.newContext({locale:'ru-RU'}),page=await admin.newPage()
   await page.goto(origin+'/admin');await page.getByLabel('Почта').fill(email);await page.getByLabel('Пароль').fill(password)
   await page.getByRole('button',{name:'Продолжить'}).click()
   await page.getByRole('button',{name:'Создать ключ для MFA'}).click()

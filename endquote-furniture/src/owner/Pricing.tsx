@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Layers3, Pencil, SlidersHorizontal, Sofa } from 'lucide-react'
 import { CONTAMINATION_OPTIONS, EXTRA_OPTIONS, UPHOLSTERY_OPTIONS } from '../booking/pricing'
+import { currencySymbol } from '../i18n/money'
 import { api, ApiError } from './api'
 import { accessInfo, problem, useResource, useUnsavedChanges, type Business, type Catalog, type CatalogResponse, type Model } from './data'
 import { Button, Empty, Feedback, Field, LoadError, Loading, Modal, PageHeading, type Message } from './ui'
@@ -24,10 +25,11 @@ function toDraft(catalog: Catalog): Draft {
     upholstery: mapValues(catalog.upholstery, percent), contamination: mapValues(catalog.contamination, percent), extras: mapValues(catalog.extras, String) }
 }
 function toNumber(text: string) { return Number(text.trim().replace(',', '.')) }
-function numericError(text: string, percent = false) {
+function numericError(text: string, unit: string) {
+  const percent = unit === '%'
   const pattern = percent ? /^\d+(?:[.,]\d{1,2})?$/ : /^\d+$/
   if (!pattern.test(text.trim()) || toNumber(text) > (percent ? 300 : 1000000)) return percent
-    ? 'От 0 до 300%, до двух знаков после запятой.' : 'Целое число от 0 до 1 000 000 ₸.'
+    ? 'От 0 до 300%, до двух знаков после запятой.' : `Целое число от 0 до 1 000 000 ${unit}.`
 }
 function serialize(draft: Draft): Catalog {
   const basisPoints = (value: string) => Math.round(toNumber(value) * 100)
@@ -55,6 +57,7 @@ function CatalogEditor({ business, active, onRevision, initial, reload }: Props 
   const form = useRef<HTMLFormElement>(null)
   const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(saved.catalog))
   const editable = accessInfo(business).active
+  const unit = currencySymbol(business.currency, 'ru')
   useUnsavedChanges(dirty)
   useEffect(() => {
     if (message?.kind !== 'success') return
@@ -79,10 +82,10 @@ function CatalogEditor({ business, active, onRevision, initial, reload }: Props 
   }
   async function save() {
     const nextErrors: Record<string, string | undefined> = {}
-    for (const m of draft.models) nextErrors['base-' + m.id] = numericError(m.base)
+    for (const m of draft.models) nextErrors['base-' + m.id] = numericError(m.base, unit)
     for (const c of draft.categories) if (!c.name.trim()) nextErrors['cat-' + c.id] = 'Введите название категории.'
     for (const group of rateSections) for (const [key, value] of Object.entries(draft[group.key]))
-      nextErrors[group.key + '-' + key] = numericError(value, group.key !== 'extras')
+      nextErrors[group.key + '-' + key] = numericError(value, group.key === 'extras' ? unit : '%')
     setErrors(nextErrors)
     const invalid = Object.keys(nextErrors).find(key => nextErrors[key])
     if (invalid) {
@@ -116,8 +119,8 @@ function CatalogEditor({ business, active, onRevision, initial, reload }: Props 
           <img className="ow-model-thumb" src={'/previews/' + m.id + '.webp'} alt="" loading="lazy" />
           <div className="ow-model-name"><h3>{m.name}</h3><small>{group?.name}{!group?.enabled && ' · Категория скрыта'}</small></div>
           <span className="ow-category-col">{group?.name}{!group?.enabled && ' · Скрыта'}</span>
-          <Field className="ow-price-input" label="Базовая цена" aria-label={'Базовая цена · ' + m.name} name={'base-' + m.id} inputMode="numeric" unit="₸" value={m.base} error={errors['base-' + m.id]} onChange={e => updateModel(m.id, { base: e.target.value })}
-            onBlur={() => setErrors(prev => ({ ...prev, ['base-' + m.id]: numericError(m.base) }))} />
+          <Field className="ow-price-input" label="Базовая цена" aria-label={`Базовая цена (${business.currency}) · ${m.name}`} name={'base-' + m.id} inputMode="numeric" unit={unit} value={m.base} error={errors['base-' + m.id]} onChange={e => updateModel(m.id, { base: e.target.value })}
+            onBlur={() => setErrors(prev => ({ ...prev, ['base-' + m.id]: numericError(m.base, unit) }))} />
           <Toggle label={'Показывать: ' + m.name} checked={m.enabled} change={enabled => updateModel(m.id, { enabled })} />
           <button type="button" className="ow-icon-btn" title={'Настроить: ' + m.name} aria-label={'Настроить: ' + m.name} onClick={() => setEditing({ ...m })}><Pencil size={14} /></button>
         </article>
@@ -128,7 +131,7 @@ function CatalogEditor({ business, active, onRevision, initial, reload }: Props 
       {tab === 'rates' && <div className="ow-rate-groups">{rateSections.map(group => <section className="ow-panel ow-edit-panel" key={group.key}><div className="ow-setting-heading"><h2>{group.title}</h2><p>{group.note}</p></div>
         {group.options.map(option => { const key = group.key + '-' + option.value
           return <div className="ow-rate-row" key={key}><div><label htmlFor={key}>{option.label}</label><small>{option.description}</small></div>
-            <Field id={key} name={key} className="ow-rate-input" label={group.key === 'extras' ? 'Доплата' : 'Надбавка'} unit={group.key === 'extras' ? '₸' : '%'}
+            <Field id={key} name={key} className="ow-rate-input" label={group.key === 'extras' ? 'Доплата' : 'Надбавка'} unit={group.key === 'extras' ? unit : '%'}
               inputMode={group.key === 'extras' ? 'numeric' : 'decimal'} value={draft[group.key][option.value]} error={errors[key]}
               onChange={e => change({ ...draft, [group.key]: { ...draft[group.key], [option.value]: e.target.value } }, key)} />
           </div> })}</section>)}</div>}

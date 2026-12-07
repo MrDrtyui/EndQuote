@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUpRight, CalendarDays, ChevronRight, Inbox, Settings2 } from 'lucide-react'
-import { formatMoney } from '../booking/pricing'
+import { formatMoney } from '../i18n/money'
 import { accessInfo, publicUrl, statusGroups, statuses, useResource, type Business, type OrderPage, type Summary } from './data'
 import { BusinessAvatar, CopyLink, Empty, LoadError, Loading, PageHeading, RefreshButton, StatusIcon } from './ui'
 import { OrderList } from './Orders'
@@ -27,7 +27,7 @@ export default function Overview({ business, version, open, selected, refresh }:
         {summary.error ? <LoadError error={summary.error} retry={summary.retry} /> : summary.data && counts ?
           <dl className="ow-metrics"><div><dt>Всего заявок</dt><dd>{total}</dd></div>
             <div><dt>Новые</dt><dd><a href="#orders/new">{counts.new}<ChevronRight size={13} /></a></dd></div>
-            <div><dt>Сумма оценок</dt><dd>{formatMoney(summary.data.estimate)}</dd></div></dl>
+            <div><dt>Сумма оценок</dt><dd>{formatMoney(summary.data.estimate, summary.data.currency, 'ru')}</dd></div></dl>
           : <Loading label="Загружаем статистику…" />}
       </section>
       <section className="ow-recent"><header className="ow-section-head"><h2><Inbox size={15} />Последние заявки</h2><a href="#orders" className="ow-inline-link">Все заявки<ArrowRight size={13} /></a></header>

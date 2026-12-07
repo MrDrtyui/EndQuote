@@ -1,3 +1,4 @@
+import { useLocale } from '../i18n/LocaleContext';
 import {
   Component,
   useCallback,
@@ -108,7 +109,7 @@ async function downloadModel(
 }
 
 class CanvasBoundary extends Component<
-  { children: ReactNode; onError: (message: string) => void },
+  { children: ReactNode; errorMessage: string; onError: (message: string) => void },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -116,23 +117,23 @@ class CanvasBoundary extends Component<
     return { failed: true };
   }
   componentDidCatch(_error: Error, _info: ErrorInfo) {
-    this.props.onError('Не удалось запустить 3D. Можно воспользоваться изображением мебели.');
+    this.props.onError(this.props.errorMessage);
   }
   render() {
     return this.state.failed ? null : this.props.children;
   }
 }
 
-function RendererLifecycle({ onError }: { onError: (message: string) => void }) {
+function RendererLifecycle({ onError, errorMessage }: { errorMessage: string; onError: (message: string) => void }) {
   const gl = useThree((state) => state.gl);
   useEffect(() => {
     const lost = (event: Event) => {
       event.preventDefault();
-      onError('3D-просмотр был прерван. Повторите загрузку или воспользуйтесь изображением мебели.');
+      onError(errorMessage);
     };
     gl.domElement.addEventListener('webglcontextlost', lost);
     return () => gl.domElement.removeEventListener('webglcontextlost', lost);
-  }, [gl, onError]);
+  }, [gl, onError, errorMessage]);
   return null;
 }
 
@@ -166,11 +167,13 @@ function ContactShadow({ bounds }: { bounds: Box3 }) {
 function FurnitureScene({
   object,
   resetToken,
+  keyboardLabel,
   wrapperRef,
   onReady,
 }: {
   object: Object3D;
   resetToken: number;
+  keyboardLabel: string;
   wrapperRef: RefObject<HTMLDivElement | null>;
   onReady: () => void;
 }) {
@@ -249,7 +252,7 @@ function FurnitureScene({
   useEffect(() => {
     const canvas = gl.domElement;
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Интерактивная модель мебели. Стрелки — вращение, плюс и минус — масштаб, Home — исходный вид.');
+    canvas.setAttribute('aria-label', keyboardLabel);
     const keyboard = (event: KeyboardEvent) => {
       const orbit = controls.current;
       if (!orbit || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', '_', 'Home'].includes(event.key)) return;
@@ -275,7 +278,7 @@ function FurnitureScene({
     return () => {
       canvas.removeEventListener('keydown', keyboard);
     };
-  }, [camera, gl, recordCamera]);
+  }, [camera, gl, recordCamera, keyboardLabel]);
 
   return (
     <>
@@ -299,6 +302,10 @@ function FurnitureScene({
 }
 
 export default function FurnitureViewer({ asset, resetToken, onReady, onError }: FurnitureViewerProps) {
+  const { t } = useLocale();
+  const unsupportedMessage = t('Браузер не поддерживает 3D-просмотр. Доступно изображение мебели.', 'This browser does not support 3D. A photo is shown instead.');
+  const downloadError = t('Не удалось загрузить 3D-модель.', 'The 3D model could not be loaded.');
+  const imageAvailable = t('Доступно изображение мебели.', 'A photo is shown instead.');
   const wrapperRef = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ onReady, onError });
   callbacks.current = { onReady, onError };
@@ -313,8 +320,8 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
     const supported = supportsWebGL();
     setWebgl(supported);
     setRenderError(null);
-    if (!supported) callbacks.current.onError?.('Браузер не поддерживает 3D-просмотр. Доступно изображение мебели.');
-  }, [attempt]);
+    if (!supported) callbacks.current.onError?.(unsupportedMessage);
+  }, [attempt, unsupportedMessage]);
 
   const fail = useCallback((message: string) => {
     setRenderError(message);
@@ -349,9 +356,8 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
       } catch (error) {
         if (!active || abort.signal.aborted) return;
         const detail = error instanceof Error ? error.message : '';
-        const message = detail.includes('HTTP')
-          ? `Не удалось загрузить 3D-модель (${detail.match(/HTTP \d+/)?.[0] ?? 'ошибка загрузки'}).`
-          : 'Не удалось загрузить 3D-модель. Доступно изображение мебели.';
+        const httpStatus = detail.match(/HTTP \d+/)?.[0];
+        const message = [downloadError, httpStatus, imageAvailable].filter(Boolean).join(' ');
         setLoaded({ key: loadKey, object: null, progress: null, error: message });
         callbacks.current.onError?.(message);
       }
@@ -361,14 +367,14 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
       abort.abort();
       if (model) disposeModel(model);
     };
-  }, [asset.model, loadKey, webgl]);
+  }, [asset.model, loadKey, webgl, downloadError, imageAvailable]);
 
   const markReady = useCallback(() => {
     setReadyKey(loadKey);
     callbacks.current.onReady?.(true);
   }, [loadKey]);
   const current = loaded.key === loadKey ? loaded : null;
-  const error = renderError || current?.error || (webgl === false ? 'Браузер не поддерживает 3D-просмотр. Доступно изображение мебели.' : null);
+  const error = renderError || current?.error || (webgl === false ? unsupportedMessage : null);
   const state: ViewerState = error ? 'fallback' : current?.object && readyKey === loadKey ? 'ready' : 'loading';
 
   return (
@@ -383,12 +389,12 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
     >
       {state === 'fallback' ? (
         <div className="viewer-fallback" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }}>
-          <img src={asset.preview} alt={`${asset.name} — изображение мебели`} style={{ width: '100%', minHeight: 0, flex: '1 1 auto', objectFit: 'contain', maxHeight: '76%' }} />
+          <img src={asset.preview} alt={t(`${asset.name} — изображение мебели`, `${asset.name} — furniture preview`)} style={{ width: '100%', minHeight: 0, flex: '1 1 auto', objectFit: 'contain', maxHeight: '76%' }} />
           <p role="alert" style={{ margin: 0, maxWidth: 400, textAlign: 'center', fontSize: 13, lineHeight: 1.5 }}>{error}</p>
-          <button type="button" className="viewer-retry" onClick={() => { setWebgl(null); setAttempt((value) => value + 1); }}>Повторить 3D-просмотр</button>
+          <button type="button" className="viewer-retry" onClick={() => { setWebgl(null); setAttempt((value) => value + 1); }}>{t('Повторить 3D-просмотр', 'Retry 3D view')}</button>
         </div>
       ) : webgl === true ? (
-        <CanvasBoundary key={`renderer-${attempt}`} onError={fail}>
+        <CanvasBoundary key={`renderer-${attempt}`} onError={fail} errorMessage={t('Не удалось запустить 3D. Можно воспользоваться изображением мебели.', 'The 3D view could not start. A photo is shown instead.')}>
           <Canvas
             frameloop="demand"
             dpr={[1, 1.5]}
@@ -398,14 +404,14 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
             style={{ width: '100%', height: '100%', minHeight: 280, touchAction: 'none' }}
           >
             <color attach="background" args={['#f4f3ef']} />
-            <RendererLifecycle onError={fail} />
+            <RendererLifecycle onError={fail} errorMessage={t('3D-просмотр был прерван. Повторите загрузку или воспользуйтесь изображением мебели.', 'The 3D view was interrupted. Retry or use the photo.')} />
             <ambientLight intensity={0.7} />
             <hemisphereLight args={['#fffdf7', '#b3aaa0', 1.35]} />
             <directionalLight position={[3.5, 6, 5]} color="#fff2df" intensity={2.1} />
             <directionalLight position={[-4, 3, 2]} color="#eef3ff" intensity={1.05} />
             <directionalLight position={[1, 4, -4]} color="#ffffff" intensity={1.45} />
             {current?.object && (
-              <FurnitureScene key={loadKey} object={current.object} resetToken={resetToken} wrapperRef={wrapperRef} onReady={markReady} />
+              <FurnitureScene key={loadKey} object={current.object} resetToken={resetToken} wrapperRef={wrapperRef} keyboardLabel={t('Интерактивная модель мебели. Стрелки — вращение, плюс и минус — масштаб, Home — исходный вид.', 'Interactive furniture model. Use the arrow keys to rotate, plus and minus to zoom, and Home to reset.')} onReady={markReady} />
             )}
           </Canvas>
         </CanvasBoundary>
@@ -413,14 +419,14 @@ export default function FurnitureViewer({ asset, resetToken, onReady, onError }:
 
       {state === 'loading' && (
         <div className="viewer-loading" role="status" aria-live="polite" style={{ position: 'absolute', inset: 0, display: 'grid', placeContent: 'center', justifyItems: 'center', gap: 12, background: '#f4f3ef', pointerEvents: 'none' }}>
-          <span style={{ fontSize: 13 }}>Загружаем 3D-модель{current?.progress != null ? ` · ${current.progress}%` : '…'}</span>
-          <div className="viewer-progress" role="progressbar" aria-label="Загрузка 3D-модели" aria-valuemin={0} aria-valuemax={100} aria-valuenow={current?.progress ?? undefined} style={{ width: 144, height: 3, borderRadius: 4, background: '#dedbd3', overflow: 'hidden' }}>
+          <span style={{ fontSize: 13 }}>{t('Загружаем 3D-модель', 'Loading 3D model')}{current?.progress != null ? ` · ${current.progress}%` : '…'}</span>
+          <div className="viewer-progress" role="progressbar" aria-label={t('Загрузка 3D-модели', 'Loading 3D model')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={current?.progress ?? undefined} style={{ width: 144, height: 3, borderRadius: 4, background: '#dedbd3', overflow: 'hidden' }}>
             <div style={{ width: `${current?.progress ?? 12}%`, height: '100%', borderRadius: 4, background: '#796f5c', transition: 'width 120ms ease' }} />
           </div>
         </div>
       )}
       <span className="viewer-status" role="status" aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)' }}>
-        {state === 'ready' ? `${asset.name}: модель готова. Перетаскивайте для вращения, используйте прокрутку или щипок для масштаба. С клавиатуры доступны стрелки, плюс, минус и Home.` : ''}
+        {state === 'ready' ? t(`${asset.name}: модель готова. Перетаскивайте для вращения, используйте прокрутку или щипок для масштаба. С клавиатуры доступны стрелки, плюс, минус и Home.`, `${asset.name}: model ready. Drag to rotate, scroll or pinch to zoom. Use the arrow keys, plus, minus and Home for keyboard controls.`) : ''}
       </span>
     </div>
   );

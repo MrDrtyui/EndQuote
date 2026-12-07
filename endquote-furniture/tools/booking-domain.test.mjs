@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { calculateItemPrice, calculateCartTotal, defaultConfiguration, DEMO_PRICING } from '../src/booking/pricing.ts'
-import { getDemoOrder, isCalendarDate, localDate, normalizePhone, ORDER_STORAGE_KEY, readDemoOrders, submitDemoOrder, validateCustomer } from '../src/booking/orders.ts'
+import { getDemoOrder, isCalendarDate, localDate, serviceDate, normalizePhone, ORDER_STORAGE_KEY, readDemoOrders, submitDemoOrder, validateCustomer } from '../src/booking/orders.ts'
 
 const memory = new Map()
 const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value), removeItem: key => memory.delete(key) }
@@ -32,12 +32,15 @@ test('invalid amounts, model identifiers, options and quantities are rejected', 
   assert.throws(() => calculateItemPrice({ ...defaultConfiguration('armchair'), upholstery: 'unknown' }))
   assert.throws(() => calculateItemPrice(defaultConfiguration('armchair'), { ...DEMO_PRICING, basePrices: { armchair: NaN } }))
 })
-test('Kazakhstan phone and date validation handles actual calendar values', () => {
+test('International booking accepts Kazakhstan, Russian and UK numbers and validates calendar dates', () => {
   assert.deepEqual(validateCustomer(validCustomer()), {})
   assert.equal(normalizePhone('8 (701) 123-45-67'), '77011234567')
   assert.equal(isCalendarDate('2027-02-31'), false)
   assert.equal(isCalendarDate('2028-02-29'), true)
-  assert.ok(validateCustomer({ ...validCustomer(), phone: '+7 (999) 123-45-67' }).phone)
+  assert.deepEqual(validateCustomer({ ...validCustomer(), phone: '+7 (999) 123-45-67' }), {})
+  assert.deepEqual(validateCustomer({ ...validCustomer(), phone: '+44 7700 900123' }), {})
+  assert.ok(validateCustomer({ ...validCustomer(), phone: '+44' }).phone)
+  assert.ok(validateCustomer({ ...validCustomer(), phone: '+44 7700 900ABC' }).phone)
   assert.ok(validateCustomer({ ...validCustomer(), preferredDate: '2020-01-01' }).preferredDate)
   assert.ok(validateCustomer({ ...validCustomer(), address: 'дом' }).address)
 })
@@ -47,6 +50,7 @@ test('submitted orders persist with independent snapshots and immutable quote am
   const order = submitDemoOrder(customer, items)
   assert.match(order.number, /^EQ-\d{6}-[0-9A-F]{4}$/)
   assert.equal(order.demo, true)
+  assert.equal(order.currency, 'KZT')
   assert.equal(order.total, 9000)
   assert.equal(order.items[0].quotedTotal, 9000)
   items[0].configuration.quantity = 5
@@ -70,4 +74,27 @@ test('quota failure is surfaced instead of claiming a successful submission', ()
   try { assert.throws(() => submitDemoOrder(validCustomer(), cart()), /Не удалось сохранить/) }
   finally { storage.setItem = original }
   assert.deepEqual(readDemoOrders(), [])
+})
+
+test('service dates follow the storefront time zone on both sides of midnight', () => {
+  const at = new Date('2026-12-07T21:00:00Z')
+  assert.equal(serviceDate('Asia/Almaty', at), '2026-12-08')
+  assert.equal(serviceDate('Europe/Moscow', at), '2026-12-08')
+  assert.equal(serviceDate('Europe/London', at), '2026-12-07')
+})
+
+test('catalogue estimates use whole-unit surcharges for RUB and GBP', () => {
+  for (const currency of ['RUB', 'GBP']) {
+    const config = {...defaultConfiguration('armchair'), upholstery: 'natural'}
+    const rates = {...DEMO_PRICING, currency, basePrices: {armchair: 50}, upholstery: {...DEMO_PRICING.upholstery, natural: 0.29}}
+    assert.equal(calculateItemPrice(config, rates).total, 65)
+  }
+})
+
+test('old demo orders retain KZT when opened again', () => {
+  memory.clear()
+  const order = submitDemoOrder(validCustomer(), cart())
+  delete order.currency
+  storage.setItem(ORDER_STORAGE_KEY, JSON.stringify([order]))
+  assert.equal(getDemoOrder(order.id).currency, 'KZT')
 })

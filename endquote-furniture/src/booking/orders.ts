@@ -1,9 +1,13 @@
+import type { Translate } from './pricing.ts'
 import type { CartItem, CustomerDetails, DemoOrder } from './domain.ts'
 import { calculateCartTotal, calculateItemPrice, DEMO_PRICING } from './pricing.ts'
 
 export const ORDER_STORAGE_KEY = 'endquote.demo.orders.v1'
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+export function serviceDate(timeZone: string, date = new Date()) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
 }
 export function isCalendarDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -12,27 +16,18 @@ export function isCalendarDate(value: string) {
 }
 export const normalizePhone = (phone: string) => {
   const digits = phone.replace(/\D/g, '')
-  return digits.length === 11 && digits.startsWith('8') ? '7' + digits.slice(1) : digits
+  return !phone.trim().startsWith('+') && digits.length === 11 && digits.startsWith('8') ? '7' + digits.slice(1) : digits
 }
-export function formatPhone(phone: string) {
-  let digits = normalizePhone(phone)
-  if (!digits) return ''
-  if (!digits.startsWith('7')) digits = '7' + digits
-  digits = digits.slice(0, 11)
-  return '+7' + (digits.length > 1 ? ' (' + digits.slice(1, 4) : '')
-    + (digits.length >= 4 ? ') ' : '') + digits.slice(4, 7)
-    + (digits.length > 7 ? '-' + digits.slice(7, 9) : '')
-    + (digits.length > 9 ? '-' + digits.slice(9, 11) : '')
-}
-export function validateCustomer(customer: CustomerDetails): Partial<Record<keyof CustomerDetails, string>> {
+const russian: Translate = (ru) => ru
+export function validateCustomer(customer: CustomerDetails, t = russian, today = localDate()): Partial<Record<keyof CustomerDetails, string>> {
   const errors: Partial<Record<keyof CustomerDetails, string>> = {}
-  if (customer.name.trim().length < 2 || customer.name.trim().length > 80) errors.name = 'Укажите имя: от 2 до 80 символов.'
-  if (!/^7[67]\d{9}$/.test(normalizePhone(customer.phone))) errors.phone = 'Укажите номер Казахстана: +7 (700) 123-45-67.'
-  if (customer.address.trim().length < 8 || customer.address.trim().length > 240) errors.address = 'Укажите улицу, номер дома и квартиру.'
+  if (customer.name.trim().length < 2 || customer.name.trim().length > 80) errors.name = t('Укажите имя: от 2 до 80 символов.', 'Enter a name between 2 and 80 characters.')
+  if (!/^\+?[0-9 ()-]{8,24}$/.test(customer.phone) || !/^[1-9]\d{7,14}$/.test(normalizePhone(customer.phone))) errors.phone = t('Укажите номер с кодом страны.', 'Enter a phone number with its country code.')
+  if (customer.address.trim().length < 8 || customer.address.trim().length > 240) errors.address = t('Укажите улицу, номер дома и квартиру.', 'Enter your street and house or flat number.')
   const date = customer.preferredDate
-  if (!isCalendarDate(date) || date < localDate()) errors.preferredDate = 'Выберите сегодняшнюю или будущую дату.'
-  if (customer.comment.length > 1000) errors.comment = 'Комментарий должен быть не длиннее 1 000 символов.'
-  if (customer.photos.length > 3 || customer.photos.some((photo) => !/^data:image\/(jpeg|png|webp);base64,/.test(photo.dataUrl) || photo.dataUrl.length > 650_000)) errors.photos = 'Можно прикрепить до трёх небольших фотографий.'
+  if (!isCalendarDate(date) || date < today) errors.preferredDate = t('Выберите сегодняшнюю или будущую дату.', 'Choose today or a later date.')
+  if (customer.comment.length > 1000) errors.comment = t('Комментарий должен быть не длиннее 1 000 символов.', 'Use no more than 1,000 characters for your notes.')
+  if (customer.photos.length > 3 || customer.photos.some((photo) => !/^data:image\/(jpeg|png|webp);base64,/.test(photo.dataUrl) || photo.dataUrl.length > 650_000)) errors.photos = t('Можно прикрепить до трёх небольших фотографий.', 'Attach up to three small photos.')
   return errors
 }
 
@@ -55,15 +50,15 @@ function isOrder(value: unknown): value is DemoOrder {
 export function readDemoOrders(): DemoOrder[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(ORDER_STORAGE_KEY) ?? '[]')
-    return Array.isArray(value) ? value.filter(isOrder) : []
+    return Array.isArray(value) ? value.filter(isOrder).map(order => ({...order, currency: 'KZT' as const})) : []
   } catch { return [] }
 }
 export const getDemoOrder = (id: string) => readDemoOrders().find((order) => order.id === id) ?? null
 
 /** Browser-only repository. A future API adapter can implement this contract. */
-export function submitDemoOrder(customer: CustomerDetails, items: CartItem[]): DemoOrder {
-  if (Object.keys(validateCustomer(customer)).length) throw new Error('Проверьте контактные данные.')
-  if (!items.length) throw new Error('Добавьте хотя бы один предмет мебели.')
+export function submitDemoOrder(customer: CustomerDetails, items: CartItem[], t = russian): DemoOrder {
+  if (Object.keys(validateCustomer(customer)).length) throw new Error(t('Проверьте контактные данные.', 'Check your contact details.'))
+  if (!items.length) throw new Error(t('Добавьте хотя бы один предмет мебели.', 'Add at least one item of furniture.'))
   const id = crypto.randomUUID()
   const order: DemoOrder = {
     id, number: `EQ-${localDate().replaceAll('-', '').slice(2)}-${id.slice(0, 4).toUpperCase()}`,
@@ -71,13 +66,13 @@ export function submitDemoOrder(customer: CustomerDetails, items: CartItem[]): D
       const price = calculateItemPrice(item.configuration)
       return { ...item, quotedUnitPrice: price.unitPrice, quotedTotal: price.total }
     }),
-    total: calculateCartTotal(items), pricingVersion: DEMO_PRICING.version, demo: true,
+    total: calculateCartTotal(items), currency: 'KZT', pricingVersion: DEMO_PRICING.version, demo: true,
   }
   try {
     const orders = [...readDemoOrders(), order]
     localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(orders))
   } catch {
-    throw new Error('Не удалось сохранить демо-заявку в браузере. Попробуйте убрать фотографии или освободить место и повторить.')
+    throw new Error(t('Не удалось сохранить демо-заявку в браузере. Попробуйте убрать фотографии или освободить место и повторить.', 'The demo request could not be saved in your browser. Remove some photos or free up space and try again.'))
   }
   return order
 }

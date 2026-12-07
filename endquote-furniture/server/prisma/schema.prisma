@@ -6,6 +6,11 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+enum Currency {
+  KZT
+  RUB
+  GBP
+}
 model Owner {
   id String @id @default(uuid()) @db.Uuid
   normalizedEmail String @unique
@@ -82,6 +87,7 @@ model Business {
   paidThrough DateTime?
   accessVersion Int @default(1)
   catalogRevision Int @default(1)
+  currency Currency @default(KZT)
   catalog Json
   slugs Slug[]
   customers Customer[]
@@ -122,6 +128,7 @@ model CleaningOrder {
   consentAt DateTime
   revision Int
   total Int
+  currency Currency @default(KZT)
   session String
   attempt String
   payloadHash String

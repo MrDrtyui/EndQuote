@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useLocale } from '../i18n/LocaleContext'
 import { X } from 'lucide-react'
 
 // A pair of closing quotes, cut from the same slanted slab.
@@ -9,7 +10,8 @@ export function QuoteMark({ className }: { className?: string }) {
 }
 
 export function Logo() {
-  return <a className="eq-logo" href="/" aria-label="EndQuote — главная"><QuoteMark />EndQuote</a>
+  const { t } = useLocale()
+  return <a className="eq-logo" href="/" aria-label={t('EndQuote — главная', 'EndQuote home')}><QuoteMark />EndQuote</a>
 }
 
 export function SectionLabel({ index, children }: { index: string; children: ReactNode }) {
@@ -19,6 +21,7 @@ export function SectionLabel({ index, children }: { index: string; children: Rea
 export function Modal({ titleId, onClose, className = '', children }: {
   titleId: string; onClose: () => void; className?: string; children: ReactNode
 }) {
+  const { t } = useLocale()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
@@ -36,7 +39,7 @@ export function Modal({ titleId, onClose, className = '', children }: {
       const box = event.currentTarget.getBoundingClientRect()
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose()
     }}>
-    <button type="button" className="eq-icon-button eq-dialog-close" aria-label="Закрыть окно" onClick={onClose}><X size={18} /></button>
+    <button type="button" className="eq-icon-button eq-dialog-close" aria-label={t('Закрыть окно', 'Close dialog')} onClick={onClose}><X size={18} /></button>
     {children}
   </dialog>
 }

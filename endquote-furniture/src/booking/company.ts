@@ -1,3 +1,5 @@
+import type { Translate } from './pricing'
+
 export interface BusinessProfile {
   slug: string
   name: string
@@ -26,4 +28,14 @@ export const DEMO_COMPANY: BusinessProfile = {
     { kind: 'tiktok', label: 'ТикТок', href: 'https://www.tiktok.com/' },
   ],
   demo: true,
+}
+
+export function demoCompany(t: Translate): BusinessProfile {
+  return { ...DEMO_COMPANY,
+    name: t(DEMO_COMPANY.name, 'ChistoDom'), initials: t(DEMO_COMPANY.initials, 'CD'),
+    tagline: t(DEMO_COMPANY.tagline, 'Gentle upholstery cleaning at home'),
+    description: t(DEMO_COMPANY.description, 'Sofa, armchair and mattress cleaning at home. Choose your services, check prices and build your order.'),
+    city: t(DEMO_COMPANY.city, 'Almaty'), area: t(DEMO_COMPANY.area, 'Home visits in the city and nearby areas'),
+    socialLinks: DEMO_COMPANY.socialLinks.map(link => ({ ...link, label: t(link.label, link.kind === 'instagram' ? 'Instagram' : 'TikTok') })),
+  }
 }
